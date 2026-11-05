@@ -20,6 +20,15 @@
  * Swipe works natively via CSS scroll-snap; arrows call scrollTo().
  *
  * URL format: https://studrio.cc/g/#<sessionId>
+ *
+ * Expiry: galleries last 72 hours from the session's creation time. A live
+ * countdown (hours/minutes/seconds) replaces the old static note; once it
+ * reaches 0 — or the link is opened after that point — the page shows
+ * "This gallery has expired." instead of the media or "Gallery not found".
+ * Creation time comes from the session row (created_at) when available;
+ * otherwise it is decoded from the session id itself (the kiosk generates
+ * ids as Date.now().toString(36)), which keeps the expired message working
+ * even after the session row has been cleaned up.
  */
 
 (function () {
@@ -31,6 +40,9 @@
     page:        $("galleryPage"),
     loading:     $("galleryLoading"),
     notFound:    $("galleryNotFound"),
+    expired:     $("galleryExpired"),
+    expiryBadge: $("galleryExpiryBadge"),
+    expiryText:  $("galleryExpiryText"),
     toast:       $("galleryToast"),
     carousel:    $("galleryCarousel"),
     filmstrip:   $("galleryFilmstrip"),
@@ -42,6 +54,54 @@
   // ── Slide / item state ────────────────────────────────────────────────────
   let _items   = [];   // { type, url, label, mimeExt }
   let _current = 0;
+
+  // ── Expiry ────────────────────────────────────────────────────────────────
+  const EXPIRY_MS = 72 * 60 * 60 * 1000;
+  let _countdownTimer = null;
+  let _expiresAt = null;
+
+  // Session ids are Date.now().toString(36) — decode back to a timestamp.
+  // Anything that doesn't decode to a plausible date returns null.
+  function createdMsFromId(id) {
+    if (!id || !/^[0-9a-z]+$/i.test(id)) return null;
+    const n = parseInt(id, 36);
+    if (!isFinite(n)) return null;
+    if (n < Date.UTC(2020, 0, 1) || n > Date.now() + 24 * 60 * 60 * 1000) return null;
+    return n;
+  }
+
+  function createdMsFromData(data) {
+    const raw = data && (data.createdAt || data.created_at || data.takenAt || data.taken_at);
+    const t = raw ? new Date(raw).getTime() : NaN;
+    return isFinite(t) ? t : null;
+  }
+
+  function pad2(n) { return String(n).padStart(2, "0"); }
+
+  function _tickCountdown() {
+    const remaining = _expiresAt - Date.now();
+    if (remaining <= 0) {
+      showExpired();
+      return;
+    }
+    const totalSec = Math.floor(remaining / 1000);
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    if (els.expiryText) els.expiryText.textContent = `Expires in ${h}h ${pad2(m)}m ${pad2(s)}s`;
+  }
+
+  function startCountdown(createdMs) {
+    _expiresAt = createdMs + EXPIRY_MS;
+    if (els.expiryBadge) els.expiryBadge.hidden = false;
+    _tickCountdown();
+    clearInterval(_countdownTimer);
+    _countdownTimer = setInterval(_tickCountdown, 1000);
+  }
+
+  function isExpired(createdMs) {
+    return createdMs != null && Date.now() - createdMs >= EXPIRY_MS;
+  }
 
   // ── Helpers ───────────────────────────────────────────────────────────────
   function extOf(url, fallback) {
@@ -404,20 +464,44 @@
     if (els.notFound) els.notFound.hidden = false;
   }
 
+  // ── Show expired state ────────────────────────────────────────────────────
+  // Also tears down any media already rendered (the 72h can run out while the
+  // guest has the page open).
+  function showExpired() {
+    clearInterval(_countdownTimer);
+    _countdownTimer = null;
+    document.querySelectorAll(".gallery-slide video").forEach((v) => { try { v.pause(); } catch (e) {} });
+    if (els.carousel)   els.carousel.innerHTML = "";
+    if (els.filmstrip)  els.filmstrip.innerHTML = "";
+    if (els.navPrev)    els.navPrev.hidden = true;
+    if (els.navNext)    els.navNext.hidden = true;
+    if (els.expiryBadge) els.expiryBadge.hidden = true;
+    if (els.loading)    els.loading.hidden = true;
+    if (els.notFound)   els.notFound.hidden = true;
+    if (els.expired)    els.expired.hidden = false;
+  }
+
+  // Used on every "no session data" path: if the id says the session is older
+  // than 72h, that's an expired gallery, not a missing one.
+  function showNotFoundOrExpired(galleryId) {
+    if (isExpired(createdMsFromId(galleryId))) showExpired();
+    else showNotFound();
+  }
+
   // ── Init ──────────────────────────────────────────────────────────────────
   async function init() {
     const galleryId = getSessionIdFromHash();
     console.log("[gallery] Session ID from hash:", galleryId);
 
     if (!galleryId) {
-      showNotFound();
+      showNotFoundOrExpired(galleryId);
       return;
     }
 
     // Check cloudStorage availability with diagnostics
     if (typeof cloudStorage === "undefined") {
       console.error("[gallery] cloudStorage is not defined — cloud-storage.js may not have loaded.");
-      showNotFound();
+      showNotFoundOrExpired(galleryId);
       return;
     }
 
@@ -426,7 +510,7 @@
 
     if (!available) {
       console.error("[gallery] cloudStorage reports unavailable — Supabase client may not have initialized. Check CLOUD_CONFIG / supabase credentials in cloud-storage.js.");
-      showNotFound();
+      showNotFoundOrExpired(galleryId);
       return;
     }
 
@@ -441,11 +525,20 @@
     }
 
     if (!data) {
-      showNotFound();
+      showNotFoundOrExpired(galleryId);
+      return;
+    }
+
+    // Prefer the session's own created_at; fall back to the timestamp encoded
+    // in the id. Expired → no media, just the expired message.
+    const createdMs = createdMsFromData(data) ?? createdMsFromId(galleryId);
+    if (isExpired(createdMs)) {
+      showExpired();
       return;
     }
 
     render(data);
+    if (createdMs != null) startCountdown(createdMs);
   }
 
   init();

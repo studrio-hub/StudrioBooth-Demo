@@ -45,14 +45,23 @@
     <div class="gallery-carousel" id="galleryCarousel"></div>
 
     <!-- Expiry note — floated above filmstrip -->
-    <div class="gallery-expiry-badge">
-      ⏱ Photos available for 72 hours
+    <div class="gallery-expiry-badge" id="galleryExpiryBadge" hidden>
+      ⏱ <span id="galleryExpiryText"></span>
     </div>
 
     <!-- Loading state -->
     <div id="galleryLoading" class="gallery-status">
       <div class="gallery-loading-spinner"></div>
       <span>Loading your gallery…</span>
+    </div>
+
+    <!-- Expired state — shown once 72 hours have passed since the session was taken -->
+    <div id="galleryExpired" class="gallery-not-found" hidden>
+      <span class="gallery-not-found-icon">⏳</span>
+      <p class="gallery-not-found-title">This gallery has expired.</p>
+      <p class="gallery-not-found-body">
+        Galleries are only available for 72 hours after your session.
+      </p>
     </div>
 
     <!-- Not-found state -->

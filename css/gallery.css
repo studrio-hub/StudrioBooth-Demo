@@ -363,6 +363,12 @@ body {
   -webkit-backdrop-filter: blur(4px);
 }
 
+/* The badge sets display:flex above, which beats the UA [hidden] default —
+   same gotcha as .gallery-status / .gallery-not-found below. */
+.gallery-expiry-badge[hidden] {
+  display: none;
+}
+
 /* ── Status messages ───────────────────────────────────────────────────────── */
 .gallery-status {
   position: absolute;
