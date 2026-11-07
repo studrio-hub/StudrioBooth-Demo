@@ -52,6 +52,8 @@
   };
 
   // ── Slide / item state ────────────────────────────────────────────────────
+  const _loadedSlides = new Set();   // slide indexes whose image has finished loading
+  let _loadTimer = null;
   let _items   = [];   // { type, url, label, mimeExt }
   let _current = 0;
 
@@ -171,22 +173,41 @@
    * (non-iOS) case. Same button, same click handler, same code path
    * everywhere — only the OS-level save mechanism adapts.
    */
+  // iPhone / iPad (incl. iPadOS, which reports itself as a Mac with a touch screen).
+  function _isIOS() {
+    const ua = navigator.userAgent || "";
+    return /iPad|iPhone|iPod/.test(ua) ||
+           (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  }
+
+  /*
+   * iOS only: hand the file to the OS share sheet ("Save Image" / "Save to
+   * Photos"), because <a download> doesn't reliably save on iOS Safari.
+   *
+   * Android (and desktop) do NOT use the share sheet: there the button must
+   * download immediately. Android Chrome supports sharing files too, which
+   * is what used to open the share sheet instead of saving, so the share
+   * path is now restricted to iOS and everything else goes straight to the
+   * <a download> blob save below.
+   */
   async function saveBlob(blob, filename, type) {
-    try {
-      const file = new File([blob], filename, { type: blob.type });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        try {
-          await navigator.share({ files: [file] });
-          return; // saved via the native share sheet
-        } catch (err) {
-          // AbortError = the guest dismissed the share sheet themselves —
-          // that's a cancel, not a failure; don't fall back or show an error.
-          if (err && err.name === "AbortError") return;
-          // Any other share failure: fall through to the anchor download.
+    if (_isIOS()) {
+      try {
+        const file = new File([blob], filename, { type: blob.type });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          try {
+            await navigator.share({ files: [file] });
+            return; // saved via the native share sheet
+          } catch (err) {
+            // AbortError = the guest dismissed the share sheet themselves --
+            // that's a cancel, not a failure; don't fall back or show an error.
+            if (err && err.name === "AbortError") return;
+            // Any other share failure: fall through to the anchor download.
+          }
         }
+      } catch (e) {
+        // File/share construction unsupported in this browser -- fall through.
       }
-    } catch (e) {
-      // File/share construction unsupported in this browser — fall through.
     }
 
     const objUrl = URL.createObjectURL(blob);
@@ -232,7 +253,10 @@
     let mediaEl;
     if (item.type === "video") {
       mediaEl = document.createElement("video");
-      mediaEl.src = item.url;
+      // Egress: the video is the biggest file in a gallery. Don't fetch it
+      // until the guest reaches this slide (see _ensureLoaded()).
+      mediaEl.preload = "none";
+      mediaEl.setAttribute("data-src", item.url);
       mediaEl.loop = true;
       mediaEl.muted = true;
       mediaEl.playsInline = true;
@@ -262,7 +286,10 @@
       slide.appendChild(videoLink);
     } else {
       mediaEl = document.createElement("img");
-      mediaEl.src = item.url;
+      // Egress: only the current slide and its neighbours are fetched
+      // (see _ensureLoaded()), not every photo up front.
+      mediaEl.setAttribute("data-src", item.url);
+      mediaEl.decoding = "async";
       mediaEl.alt = item.label;
       slide.appendChild(mediaEl);
     }
@@ -285,24 +312,45 @@
     return slide;
   }
 
-  // ── Build filmstrip thumbnail ──────────────────────────────────────────────
+  // -- Build filmstrip thumbnail ----------------------------------------------
+  /*
+   * Egress: thumbnails never pull the full-size file.
+   *   - image with a small thumbnail (item.thumbUrl, written by cloud-storage.js
+   *     at upload time) -> that ~15 KB file
+   *   - image without one (older sessions) -> a numbered tile that fills in
+   *     from the already-loaded slide image (same URL = browser cache hit)
+   *   - video -> a play tile, no <video> element, nothing downloaded
+   */
+  function _markPending(thumb, index) {
+    thumb.classList.add("gallery-thumb--pending");
+    if (!thumb.querySelector(".gallery-thumb-num")) {
+      const num = document.createElement("span");
+      num.className = "gallery-thumb-num";
+      num.textContent = String(index + 1);
+      thumb.appendChild(num);
+    }
+  }
+
+  function _fillThumbFromSlide(index) {
+    const thumb = els.filmstrip && els.filmstrip.querySelector(`.gallery-thumb[data-index="${index}"]`);
+    const item  = _items[index];
+    if (!thumb || !item || item.type === "video" || thumb.querySelector("img")) return;
+    const img = document.createElement("img");
+    img.src = item.url;          // already downloaded for the slide -> served from cache
+    img.alt = item.label;
+    thumb.classList.remove("gallery-thumb--pending");
+    const num = thumb.querySelector(".gallery-thumb-num");
+    if (num) num.remove();
+    thumb.appendChild(img);
+  }
+
   function _buildThumb(item, index) {
     const thumb = document.createElement("div");
     thumb.className = "gallery-thumb";
     thumb.dataset.index = index;
 
     if (item.type === "video") {
-      // Use a muted video element for the thumbnail; shows first frame
-      const vid = document.createElement("video");
-      vid.src = item.url;
-      vid.muted = true;
-      vid.playsInline = true;
-      vid.preload = "metadata";
-      // Seek to 0.5s to grab a representative frame rather than a black frame
-      vid.addEventListener("loadedmetadata", () => { vid.currentTime = 0.5; }, { once: true });
-      thumb.appendChild(vid);
-
-      // Play icon overlay
+      thumb.classList.add("gallery-thumb--video");
       const playOverlay = document.createElement("div");
       playOverlay.className = "gallery-thumb-play";
       playOverlay.innerHTML = `
@@ -310,15 +358,55 @@
           <path d="M8 5v14l11-7z"/>
         </svg>`;
       thumb.appendChild(playOverlay);
-    } else {
+    } else if (item.thumbUrl) {
       const img = document.createElement("img");
-      img.src = item.url;
+      img.loading = "lazy";
       img.alt = item.label;
+      img.addEventListener("error", () => {
+        img.remove();
+        _markPending(thumb, index);
+        if (_loadedSlides.has(index)) _fillThumbFromSlide(index);
+      }, { once: true });
+      img.src = item.thumbUrl;
       thumb.appendChild(img);
+    } else {
+      _markPending(thumb, index);
+      if (_loadedSlides.has(index)) _fillThumbFromSlide(index);
     }
 
     thumb.addEventListener("click", () => goTo(index));
     return thumb;
+  }
+
+  // -- Lazy media loading ------------------------------------------------------
+  // Fetch the current slide and its neighbours only. A video is fetched only
+  // when it is the current slide (never as a neighbour).
+  function _ensureLoaded(i, allowVideo) {
+    if (i < 0 || i >= _items.length || !els.carousel) return;
+    const slide = els.carousel.querySelector(`.gallery-slide[data-index="${i}"]`);
+    const m = slide && slide.querySelector("[data-src]");
+    if (!m) return;
+    if (m.tagName === "VIDEO" && !allowVideo) return;
+    const url = m.getAttribute("data-src");
+    m.removeAttribute("data-src");
+    if (m.tagName === "IMG") {
+      m.addEventListener("load", () => { _loadedSlides.add(i); _fillThumbFromSlide(i); }, { once: true });
+      m.src = url;
+    } else {
+      m.src = url;
+      m.play().catch(() => {});
+    }
+  }
+
+  function _loadNear() {
+    [_current - 1, _current, _current + 1].forEach((i) => _ensureLoaded(i, i === _current));
+  }
+
+  // Debounced so a long smooth-scroll (thumbnail jump) doesn't fetch every
+  // slide it passes over -- only where it settles.
+  function _scheduleLoad() {
+    clearTimeout(_loadTimer);
+    _loadTimer = setTimeout(_loadNear, 180);
   }
 
   // ── Carousel navigation ───────────────────────────────────────────────────
@@ -334,6 +422,8 @@
   }
 
   function _syncUI() {
+    _scheduleLoad();
+
     // Thumbnails active state
     document.querySelectorAll(".gallery-thumb").forEach((t) => {
       t.classList.toggle("is-active", Number(t.dataset.index) === _current);
@@ -379,22 +469,31 @@
 
     // Build items list: strip → individual photos → video
     _items = [];
+    _loadedSlides.clear();
 
     if (data.finalStripUrl) {
       _items.push({
         type:    "image",
         url:     data.finalStripUrl,
+        thumbUrl: data.stripThumbUrl || null,
         label:   "Photo Strip",
         mimeExt: extOf(data.finalStripUrl, "jpg")
       });
     }
 
-    const photoUrls = (data.individualPhotoUrls || []).filter(Boolean);
-    photoUrls.forEach((url, i) => {
+    // Thumbnails are index-aligned with individualPhotoUrls (nulls included),
+    // so pair them BEFORE dropping empty slots.
+    const rawPhotos = data.individualPhotoUrls || [];
+    const rawThumbs = data.individualThumbUrls || [];
+    let photoNo = 0;
+    rawPhotos.forEach((url, i) => {
+      if (!url) return;
+      photoNo += 1;
       _items.push({
         type:    "image",
         url,
-        label:   `Photo ${i + 1}`,
+        thumbUrl: rawThumbs[i] || null,
+        label:   `Photo ${photoNo}`,
         mimeExt: extOf(url, "jpg")
       });
     });
@@ -449,7 +548,8 @@
       els.carousel.addEventListener("scroll", _onCarouselScroll, { passive: true });
     }
 
-    // Initial state
+    // Initial state: load the first slide right away (no debounce)
+    _loadNear();
     _syncUI();
   }
 

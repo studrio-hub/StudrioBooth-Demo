@@ -322,6 +322,23 @@ body {
 
 .gallery-thumb:not(.is-active) { opacity: 0.55; }
 
+/* Thumbnails that haven't loaded a preview yet (older sessions without a
+   small thumbnail) show their number; video thumbnails are a plain play tile.
+   Neither downloads anything - see gallery.js "Build filmstrip thumbnail". */
+.gallery-thumb--pending,
+.gallery-thumb--video {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.gallery-thumb--video { background: #222; }
+.gallery-thumb-num {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text-dim);
+  pointer-events: none;
+}
+
 /* play icon overlay for video thumbnails */
 .gallery-thumb-play {
   position: absolute;
