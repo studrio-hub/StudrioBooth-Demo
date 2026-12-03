@@ -5,6 +5,30 @@
  * Kiosk lives at /kiosk/ — all asset paths are relative to that folder.
  */
 
+/*
+ * QUEUE_ENABLED — the queue / ticket system ON–OFF switch.
+ * Controlled from the Admin dashboard: Hardware → Queue System (toggle). The
+ * admin writes localStorage["studrio_queue_enabled"] ("1" = on, anything else
+ * = off) and this kiosk reads it at startup and live via the "storage" event.
+ * Default is OFF.
+ *
+ * When ON  : each guest enters the 5-digit PIN from their queue ticket on
+ *            page-ticket (queue-ticket-kiosk.js) before Template Selection.
+ *            The PIN stops working once the guest reaches Print & QR.
+ * When OFF : the kiosk skips page-ticket entirely and goes straight from the
+ *            camera-check screen to Template Selection after each session.
+ * Works the same in Studrio Booth and Studrio Drop mode (the kiosk only
+ * accepts tickets from its own queue line).
+ */
+const QUEUE_FLAG_KEY = "studrio_queue_enabled";
+function _readQueueFlag() {
+  try { return localStorage.getItem(QUEUE_FLAG_KEY) === "1"; } catch (_) { return false; }
+}
+let QUEUE_ENABLED = _readQueueFlag();
+window.addEventListener("storage", (e) => {
+  if (e.key === QUEUE_FLAG_KEY || e.key === null) QUEUE_ENABLED = _readQueueFlag();
+});
+
 const sessionState = {
   id: Date.now().toString(36),
   frameType: null,   // "2x6" | "4x6"
@@ -18,11 +42,20 @@ const sessionState = {
 
   // ── QR Ticket fields (populated after successful QR scan) ──
   ticketId:       null,   // e.g. "T-LQ0ABC-XY12"
+  ticketPin:      null,   // 5-digit code the guest typed to start this session
   ticketNumber:   null,   // queue number (integer)
   ticketLine:     null,   // queue line name
   ticketCopies:   null,   // number of copies from ticket (overrides qty selector)
   ticketFrame:    null,   // frame_addon quantity
   ticketKeychain: null,   // keychain_addon quantity
+
+  // ── Convert to Keychain (Page 4 checkbox, 2×6 only) — see convert-keychain.js ──
+  convertToKeychain: false,
+  // ── Convert to Mini Wide (Page 4 checkbox, 4×6 only) — see convert-keychain.js ──
+  convertToMiniWide: false,
+
+  // ── Vintage Frames filter (Page 4 "Filter" button): "none" | "bw" | "glow" — see vintage-filter.js ──
+  vintageFilter: "none",
 
   // ── Flipbook product fields ──
   _isFlipbook:            false,
@@ -38,13 +71,90 @@ const sessionState = {
 // live preview before the guest flow starts.  Subsequent resets skip it.
 let _cameraCheckShown = false;
 
+// Pages that display the camera live view. Every other page pauses it
+// (see the end of goToPage below). The ticket page is no longer in this list:
+// guests type a 5-digit PIN there, so nothing needs the camera feed. (If QR
+// scanning is ever switched back on via QR_SCAN_ENABLED in
+// queue-ticket-kiosk.js, add "ticket" back here.)
+const LIVE_VIEW_PAGES = ["camera-check", "shooting", "flipbook-shoot"];
+
+/*
+ * _queueFinishTicket — the guest has reached the Print & QR page, so their
+ * 5-digit code is spent (ticket → COMPLETED). Safe to call repeatedly: the
+ * flag below plus the conditional update in queueTickets.completeAtPrint()
+ * make extra calls no-ops. Called from goToPage("printing"), from the print
+ * button handler further down, and (as a last resort) from the session reset.
+ */
+function _queueFinishTicket() {
+  if (!QUEUE_ENABLED || !sessionState.ticketId || sessionState._ticketFinished) return;
+  if (typeof queueTickets === "undefined") return;
+  sessionState._ticketFinished = true;
+  queueTickets.completeAtPrint(sessionState.ticketId).catch((e) => {
+    sessionState._ticketFinished = false;   // allow the reset path to retry
+    console.warn("[app] Could not complete ticket at Print & QR:", e.message || e);
+  });
+}
+
+/*
+ * _queueAutoCallNext — the session is done, so call the next guest in this ticket's
+ * line (WAITING → CALLED). Runs from the kiosk itself, so the queue advances even when
+ * the admin dashboard / Queue tab is not open. Does nothing when the line already has a
+ * CALLED or IN_SESSION ticket (admin may have called already, or completing the finished
+ * ticket failed), so the same guest is never called twice and nobody is skipped.
+ * Best-effort: failures are logged and never block the kiosk reset.
+ */
+async function _queueAutoCallNext(line) {
+  if (!QUEUE_ENABLED || !line || typeof queueTickets === "undefined") return;
+  try {
+    const active = await queueTickets.listActive(line);
+    if (active.some((t) => t.status === "CALLED" || t.status === "IN_SESSION")) return;
+    const called = await queueTickets.callNext(line);
+    if (called) console.log(`[app] Session done — auto-called #${called.queue_number} (${called.queue_line}).`);
+  } catch (e) {
+    console.warn("[app] Could not auto-call the next ticket:", e.message || e);
+  }
+}
+
+/*
+ * _alignPageHeader — pins a page's .sb-page-header to the exact spot Photo
+ * Selection's header occupies (page padding-left 2.2vw, padding-top 2.8vh).
+ * Pages differ in their own padding, so instead of guessing per page the header
+ * is nudged (position:relative; left/top — no layout shift) by the measured
+ * difference. Units are resolved through a probe so they track the real vw/vh.
+ * Selection itself is the reference; Print & QR is positioned in CSS.
+ */
+function _alignPageHeader(page) {
+  if (!page || page.id === "page-selection" || page.id === "page-printing") return;
+  const hdr = page.querySelector(":scope > .sb-page-header");
+  if (!hdr) return;
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;width:2.2vw;height:2.8vh;";
+  page.appendChild(probe);
+  const refLeft = probe.offsetWidth, refTop = probe.offsetHeight;
+  probe.remove();
+  hdr.style.left = "0px";
+  hdr.style.top  = "0px";
+  const dx = refLeft - hdr.offsetLeft;
+  const dy = refTop  - hdr.offsetTop;
+  if (Math.abs(dx) > 0.5) hdr.style.left = `${dx}px`;
+  if (Math.abs(dy) > 0.5) hdr.style.top  = `${dy}px`;
+}
+window.addEventListener("resize", () => {
+  _alignPageHeader(document.querySelector(".page.active"));
+});
+
 function goToPage(pageName) {
   // Queue system is active: "home" routes to the QR ticket / queue page.
   if (pageName === "home") pageName = "ticket";
 
+  // When the queue is disabled, bypass page-ticket entirely — go straight
+  // to Template Selection. The ticket page HTML and scanner are untouched.
+  if (!QUEUE_ENABLED && pageName === "ticket") pageName = "template";
+
   // One-shot camera check: intercept the first post-boot navigation to
-  // "ticket" so staff can verify the live preview before guests start.
-  if (pageName === "ticket" && !_cameraCheckShown) {
+  // the home page so staff can verify the live preview before guests start.
+  // Matches "ticket" (queue on) or "template" (queue off, already aliased above).
+  if ((pageName === "ticket" || pageName === "template") && !_cameraCheckShown) {
     const bootPage = document.getElementById("page-boot");
     if (bootPage && bootPage.classList.contains("active")) {
       _cameraCheckShown = true;
@@ -54,19 +164,12 @@ function goToPage(pageName) {
 
   // Voiceover: Queue System starts. Fires each time the kiosk genuinely
   // reaches the ticket/home page for a new guest (not on the one-shot
-  // camera-check diversion above). Placed before the QUEUE BYPASS below so
-  // it still fires even while that bypass is active.
+  // camera-check diversion above).
   if (pageName === "ticket" && typeof audioManager !== "undefined") {
     audioManager.playWelcomeIntro();
   }
 
-  // ── QUEUE BYPASS (temporary — re-enable by removing this block) ─────────
-  // The QR ticket / queue system is disabled for testing: any remaining
-  // navigation to "ticket" skips straight to Template Selection instead.
-  // (The one-shot camera-check above still runs first on initial boot.)
-  // To re-enable the queue, delete the line below.
-  if (pageName === "ticket") pageName = "template";
-  // ── END QUEUE BYPASS ──────────────────────────────────────────────────────
+
 
   // Old page-frame and page-setup are replaced by page-template.
   if (pageName === "frame" || pageName === "setup") pageName = "template";
@@ -80,6 +183,9 @@ function goToPage(pageName) {
   document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
   const target = document.querySelector(`.page[data-page="${pageName}"]`);
   if (target) target.classList.add("active");
+
+  // Same title position on every page that has a header (reference: Photo Selection)
+  _alignPageHeader(target);
 
   // Keep the kiosk timer data attribute in sync for CSS targeting
   const timer = document.getElementById("kioskTimer");
@@ -116,6 +222,28 @@ function goToPage(pageName) {
     setTimeout(() => templateModule.init(), 80);
   }
 
+  // Convert to Keychain checkbox: reset + show/hide each time Page 4 opens.
+  if (pageName === "selection" && typeof convertKeychainModule !== "undefined") {
+    convertKeychainModule.onEnterSelection();
+  }
+
+  // ── Camera: only keep Canon live view running on pages that show it ──
+  // Between sessions (ticket / template / selection / printing / ...) nobody
+  // is looking at the preview, so stop polling frames and switch the
+  // camera's live view off. attachPreview() (camera-check, shooting
+  // startSession, flipbook shooting) restarts it when a live-view page is
+  // entered, so no explicit "resume" is needed here.
+  if (!LIVE_VIEW_PAGES.includes(pageName) &&
+      typeof cameraController !== "undefined" &&
+      typeof cameraController.pausePreview === "function") {
+    cameraController.pausePreview();
+  }
+
+  // ── Queue: reaching Print & QR spends the ticket's 5-digit code ───────
+  if (pageName === "printing") {
+    _queueFinishTicket();
+  }
+
   // ── Audio: update BGM zone whenever the page changes ──────────────────
   if (typeof audioManager !== "undefined") {
     audioManager.onPageChange(pageName);
@@ -128,7 +256,20 @@ function goToPage(pageName) {
  * ────────────────────────────────────────────────────────────────────────── */
 
 let currentZoom = 1.0;
-let mirrorEnabled = false;
+// Mirroring is ON by default (selfie-style live view + captures). It is
+// re-applied at boot and after every session reset so each guest starts mirrored.
+let mirrorEnabled = true;
+
+function applyDefaultMirror() {
+  mirrorEnabled = true;
+  ["btnMirrorToggle", "btnFlipbookMirrorToggle"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.add("active");
+  });
+  if (typeof cameraController !== "undefined" && typeof cameraController.setMirror === "function") {
+    cameraController.setMirror(true);
+  }
+}
 
 /* Stubs kept so boot.js / any other script that calls renderCameraStatus
    doesn't throw. The camera status is no longer displayed visually. */
@@ -179,6 +320,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnZoomNormal  = document.getElementById("btnZoomNormal");
   const btnMirrorToggle = document.getElementById("btnMirrorToggle");
 
+  applyDefaultMirror();
+
   if (btnZoomWide)    btnZoomWide.addEventListener("click",    () => setFixedZoom(1.0));
   if (btnZoomNormal)  btnZoomNormal.addEventListener("click",  () => setFixedZoom(1.5));
   if (btnMirrorToggle) {
@@ -202,6 +345,12 @@ document.addEventListener("DOMContentLoaded", () => {
       btnFlipbookMirrorToggle.classList.toggle("active", mirrorEnabled);
       cameraController.setMirror(mirrorEnabled);
     });
+  }
+
+  // Camera Check page: "Shutter Test" button → countdown, capture, 3s preview
+  const btnShutterTest = document.getElementById("btnShutterTest");
+  if (btnShutterTest) {
+    btnShutterTest.addEventListener("click", () => cameraShutterTest.run());
   }
 
   // Camera Check page: "Camera Working" button → advance to ticket page
@@ -230,7 +379,10 @@ const FRAME_NAMES = {
   "long-duo": "Long Duo",
   "long-mini":"Long Mini",
   "film-duo": "Film Duo",
-  "wide-mini":"Wide Mini"
+  "wide-mini":"Wide Mini",
+  "vintage-2x6": "Vintage Frame (2×6)",
+  "frameless-strip": "Frameless Strip",
+  "postcard-landscape": "Postcard (Landscape)"
 };
 function calcPrice(qty) { return 50 + Math.max(0, qty - 1) * 25; }
 function selectFrame(type) { sessionState.frameType = type; }
@@ -263,7 +415,7 @@ function updateFramePricing() {}
  *   3. Video recording — same applyLutToCanvas path, called per-frame in
  *      the recording RAF loop.
  *
- * CUBE LUT (assets/filter/photobooth.cube):
+ * CUBE LUT (<filter folder>/photobooth.cube):
  *   Standard Adobe/DaVinci 3D LUT (.cube) format. Loaded once on init(),
  *   parsed into a Uint8Array lookup table, then applied via:
  *     • WebGL (live view) — renders source video texture through the LUT
@@ -271,7 +423,7 @@ function updateFramePricing() {}
  *     • Software (capture/record) — trilinear interpolation on ImageData
  *       for pixel-accurate output baked into the final strip canvas.
  *
- * XMP fallback (assets/filter/Photobooth.xmp):
+ * XMP fallback (<filter folder>/Photobooth.xmp):
  *   If assetSync provides no filter AND the .cube file cannot be loaded,
  *   the XMP is converted to a CSS filter string as a best-effort
  *   approximation (same as before).
@@ -292,6 +444,8 @@ const cameraFilterManager = (() => {
   let _lutData      = null;   // Float32Array [r,g,b] triples, size^3 entries
   let _lutSize      = 0;      // LUT dimension (e.g. 32 → 32^3 entries)
   let _lutLoaded    = false;  // true once the .cube file parsed successfully
+  // Colour LUT file for the active booth mode (Standard: photobooth.cube, Drop: photoboothdrop.cube)
+  const _LUT_FILE = (window.BOOTH_MODE && window.BOOTH_MODE.lutFile) || "photobooth.cube";
 
   // WebGL live-view overlay state
   let _glCanvas     = null;   // offscreen WebGL canvas overlaid on the video/img
@@ -315,6 +469,7 @@ const cameraFilterManager = (() => {
   let _offFb        = null;   // framebuffer for rendering into _offTexDst
   let _offTexDst    = null;   // RGBA texture attached to _offFb (render target)
   let _offInitOk    = false;  // true once offscreen context is ready
+  let _offInitFailed = false; // true once init has failed once — stops per-frame retry storms
 
   // DOM refs — resolved lazily on first use (module loads before DOM is ready)
   function _els() {
@@ -594,6 +749,7 @@ const cameraFilterManager = (() => {
    */
   function _initOffscreenGL() {
     if (_offInitOk) return true;
+    if (_offInitFailed) return false; // already tried and failed — don't recreate a context every frame
     if (!_lutLoaded) return false;
 
     // Hidden canvas — not appended to the DOM, just used as a GL surface.
@@ -605,6 +761,7 @@ const cameraFilterManager = (() => {
     const gl = canvas.getContext("webgl", { alpha: false, antialias: false, preserveDrawingBuffer: false });
     if (!gl) {
       console.warn("[cameraFilterManager] Offscreen WebGL unavailable — GL LUT baking disabled.");
+      _offInitFailed = true;
       return false;
     }
     _offGl = gl;
@@ -612,7 +769,7 @@ const cameraFilterManager = (() => {
     // Compile the same shaders used by the live-view overlay.
     const vert = _compileShader(gl, gl.VERTEX_SHADER,   _vertSrc);
     const frag = _compileShader(gl, gl.FRAGMENT_SHADER, _fragSrc);
-    if (!vert || !frag) return false;
+    if (!vert || !frag) { _offInitFailed = true; return false; }
 
     const prog = gl.createProgram();
     gl.attachShader(prog, vert);
@@ -620,6 +777,7 @@ const cameraFilterManager = (() => {
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       console.warn("[cameraFilterManager] Offscreen program link error:", gl.getProgramInfoLog(prog));
+      _offInitFailed = true;
       return false;
     }
     _offProgram = prog;
@@ -815,7 +973,7 @@ const cameraFilterManager = (() => {
     const { chip, chipName, toggleBtn } = _els();
     const hasFilter = !!_activeFilter || _lutLoaded;
 
-    if (chipName) chipName.textContent = _lutLoaded ? "photobooth.cube" : (_activeFilter ? _activeFilter.name : "None");
+    if (chipName) chipName.textContent = _lutLoaded ? _LUT_FILE : (_activeFilter ? _activeFilter.name : "None");
 
     if (chip) {
       chip.classList.toggle("no-filter", !hasFilter);
@@ -916,7 +1074,7 @@ const cameraFilterManager = (() => {
    * and video; the WebGL overlay handles live view.
    */
   function _loadCubeLut() {
-    return fetch("assets/filter/photobooth.cube")
+    return fetch(STUDRIO_LOCAL_ASSETS.filter + _LUT_FILE)
       .then((r) => {
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.text();
@@ -934,15 +1092,15 @@ const cameraFilterManager = (() => {
 
         // Mark a synthetic active filter entry so the UI chip shows
         if (!_activeFilter) {
-          _activeFilter = { id: "__cube__", name: "photobooth.cube" };
+          _activeFilter = { id: "__cube__", name: _LUT_FILE };
         }
         _filterOn = true;
         _updateUI();
         _applyLiveView();
-        console.log(`[cameraFilterManager] photobooth.cube loaded (${size}³ LUT)`);
+        console.log(`[cameraFilterManager] ${_LUT_FILE} loaded (${size}³ LUT)`);
       })
       .catch((e) => {
-        console.warn("[cameraFilterManager] Could not load photobooth.cube:", e.message || e);
+        console.warn(`[cameraFilterManager] Could not load ${_LUT_FILE}:`, e.message || e);
         // Fall through to XMP fallback
       });
   }
@@ -950,7 +1108,7 @@ const cameraFilterManager = (() => {
   /* ── Local XMP fallback ──────────────────────────────────────────────────── */
   function _loadLocalXmpFallback() {
     if (_activeFilter) return; // already have a filter (LUT or assetSync)
-    fetch("assets/filter/Photobooth.xmp")
+    fetch(STUDRIO_LOCAL_ASSETS.filter + "Photobooth.xmp")
       .then((r) => {
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.text();
@@ -1102,6 +1260,10 @@ const cameraFilterManager = (() => {
       const w  = canvas.width;
       const h  = canvas.height;
 
+      // Larger than the GPU's max texture size -> WebGL would fail silently; use the software path instead.
+      const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+      if (w > maxTex || h > maxTex) return this.applyLutToCanvas(canvas);
+
       try {
         // ── 1. Resize the offscreen canvas + render target if needed ────────
         if (_offCanvas.width !== w || _offCanvas.height !== h) {
@@ -1179,6 +1341,121 @@ const cameraFilterManager = (() => {
   };
 })();
 
+/* ──────────────────────────────────────────────────────────────────────────
+ * CAMERA CHECK: SHUTTER TEST
+ *
+ * Lets staff verify the whole capture path (not just live view) before the
+ * kiosk opens. Mirrors one guest photo in shooting.js: countdown → capture →
+ * captured photo shown for 3s → back to live view. No video is recorded and
+ * nothing is stored in sessionState — the test photo is discarded.
+ *
+ * A "successful" shutter press that returns the tiny placeholder JPEG
+ * (edsdk-ffi falls back to it when the camera never hands over a photo) is
+ * reported as a failure, since that's exactly the fault this test is for.
+ * ────────────────────────────────────────────────────────────────────────── */
+const cameraShutterTest = (() => {
+  const PREVIEW_SECONDS  = 3;
+  const MIN_REAL_PHOTO_BYTES = 10 * 1024; // placeholder fallback JPEG is ~125 bytes
+  let _busy = false;
+
+  const _wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function _els() {
+    return {
+      btn:        document.getElementById("btnShutterTest"),
+      btnText:    document.querySelector("#btnShutterTest .cc-sync-btn-text"),
+      dot:        document.getElementById("ccTestDot"),
+      msg:        document.getElementById("ccTestMsg"),
+      page:       document.getElementById("page-camera-check"),
+      cdOverlay:  document.getElementById("ccCountdownOverlay"),
+      cdNumber:   document.getElementById("ccCountdownNumber"),
+      flash:      document.getElementById("ccCapturedFlash"),
+      preview:    document.getElementById("ccTestPreview"),
+      previewImg: document.getElementById("ccTestPreviewImg"),
+      previewNum: document.getElementById("ccTestPreviewNumber"),
+      workingBtn: document.getElementById("btnCameraWorking")
+    };
+  }
+
+  function _status(state, text) {
+    const { dot, msg } = _els();
+    if (dot) dot.className = `cc-sync-dot cc-sync-dot--${state}`;
+    if (msg) msg.textContent = text;
+  }
+
+  function _setBusy(busy) {
+    const { btn, btnText, workingBtn } = _els();
+    _busy = busy;
+    if (btn) btn.disabled = busy;
+    if (btnText) btnText.textContent = busy ? "Testing…" : "Shutter Test";
+    // Don't let staff leave the page mid-capture.
+    if (workingBtn) workingBtn.disabled = busy;
+  }
+
+  async function run() {
+    if (_busy) return;
+    const e = _els();
+
+    if (!cameraController.mode) {
+      _status("error", "No camera connected");
+      return;
+    }
+
+    _setBusy(true);
+    _status("syncing", "Get ready…");
+    let url = null;
+
+    try {
+      // 1. Countdown — same length and beeps as a guest shot.
+      const seconds = (typeof shootingModule !== "undefined" && shootingModule.countdownSeconds) || 4;
+      if (e.cdOverlay) e.cdOverlay.classList.add("show");
+      for (let s = seconds; s >= 1; s--) {
+        if (e.cdNumber) e.cdNumber.textContent = s;
+        if (typeof audioManager !== "undefined") audioManager.playCountdownBeep();
+        await _wait(1000);
+      }
+      if (e.cdOverlay) e.cdOverlay.classList.remove("show");
+
+      // 2. Capture
+      _status("syncing", "Capturing…");
+      const blob = await cameraController.capturePhoto();
+
+      if (e.flash) {
+        e.flash.classList.remove("flash");
+        void e.flash.offsetWidth;
+        e.flash.classList.add("flash");
+      }
+      if (typeof audioManager !== "undefined") audioManager.playShutter();
+
+      if (!blob || blob.size < MIN_REAL_PHOTO_BYTES) {
+        throw new Error("Camera did not return a photo");
+      }
+
+      // 3. Show the captured photo for 3 seconds, then back to live view.
+      url = URL.createObjectURL(blob);
+      if (e.previewImg) e.previewImg.src = url;
+      if (e.preview) e.preview.classList.add("show");
+      _status("online", `Shutter OK — ${(blob.size / 1024).toFixed(0)} KB photo captured`);
+
+      for (let s = PREVIEW_SECONDS; s >= 1; s--) {
+        if (e.previewNum) e.previewNum.textContent = s;
+        await _wait(1000);
+      }
+    } catch (err) {
+      console.error("[ShutterTest] failed:", err);
+      _status("error", `Shutter test failed — ${err.message || err}`);
+    } finally {
+      if (e.cdOverlay) e.cdOverlay.classList.remove("show");
+      if (e.preview) e.preview.classList.remove("show");
+      if (e.previewImg) e.previewImg.removeAttribute("src");
+      if (url) URL.revokeObjectURL(url);
+      _setBusy(false);
+    }
+  }
+
+  return { run };
+})();
+
 /* ── PAGE 1 → PAGE 2: wire the ticket-page NEXT button ─────────────────────
  * btnNextFromTicket is enabled by queue-ticket-kiosk.js once a valid QR
  * ticket has been scanned and validated. This handler advances the kiosk
@@ -1200,7 +1477,7 @@ const cameraFilterManager = (() => {
  * ────────────────────────────────────────────────────────────────────────── */
 
 const templateModule = (() => {
-  // Currently active category filter: "all" | "originals" | "designs" | "accessories"
+  // Currently active category filter: "all" | "originals" | "designs" | "specialty" | "accessories" | "flipbook"
   let _activeCategory = "all";
   // Index of first visible card (for horizontal carousel pagination)
   let _carouselOffset = 0;
@@ -1221,18 +1498,30 @@ const templateModule = (() => {
    * Falls back to "originals" for legacy entries that pre-date the
    * category field.
    */
-  function _getCategory(template) {
+  function _getRawCategory(template) {
     const cat = (template.category || "").toLowerCase().trim();
     if (cat === "originals")   return "originals";
     if (cat === "accessories") return "accessories";
     if (cat === "designs")     return "designs";
     if (cat === "flipbook")    return "flipbook";
+    if (cat === "vintage")     return "vintage";
+    if (cat === "frameless")   return "frameless";
+    if (cat === "postcard")    return "postcard";
     // Legacy fallback: try to infer from the label as a last resort
     const label = (template.label || template.name || "").toLowerCase();
     if (label.includes("accessor")) return "accessories";
     if (label.includes("flipbook")) return "flipbook";
     if (label.includes("design"))   return "designs";
     return "originals";
+  }
+
+  /* Kiosk tab key. Vintage Frames, Frameless Strip and Postcards are shown together under one
+   * "Specialty Print" tab (data-cat="specialty"). Their own keys still exist (_getRawCategory) —
+   * they only keep the old sub-order inside the tab and nothing else depends on them. */
+  const SPECIALTY_RAW = ["frameless", "vintage", "postcard"];
+  function _getCategory(template) {
+    const raw = _getRawCategory(template);
+    return SPECIALTY_RAW.includes(raw) ? "specialty" : raw;
   }
 
   /* Determine frameType from a template.
@@ -1252,6 +1541,9 @@ const templateModule = (() => {
     const hasLongMini = !!(template.overlayUrlLongMini || template.overlays?.["long-mini"]);
     const hasFilmDuo  = !!(template.overlayUrlFilmDuo  || template.overlays?.["film-duo"]);
     const hasWideMini = !!(template.overlayUrlWideMini || template.overlays?.["wide-mini"]);
+    const hasVintage2x6 = !!(template.overlays?.["vintage-2x6"]);
+    const hasFrameless  = !!(template.overlays?.["frameless-strip"]);
+    const hasPostcard   = !!(template.overlays?.["postcard-landscape"]);
     const hasFlipbook = !!(template.flipbookCoverUrl || template.flipbookA4Page1Url || template.flipbookA4Page2Url);
 
     // A flipbook template has its own 3-asset set and never a standard strip.
@@ -1259,6 +1551,15 @@ const templateModule = (() => {
 
     // A keychain template: has a keychain overlay but no standard strip overlays.
     if (hasKeychain && !has2x6 && !has4x6 && !hasLongDuo && !hasLongMini && !hasFilmDuo && !hasWideMini) return "keychain";
+
+    // "Vintage Frames" category (2×6 only for now — a 4×6 variant will be added later).
+    if (hasVintage2x6) return "vintage-2x6";
+
+    // "Frameless Strip" category (2×6 sheet, photos rotated 90°, no frame artwork).
+    if (hasFrameless) return "frameless-strip";
+
+    // "Postcard (Landscape)" category (6×4 landscape sheet, 5 photo canvases + QR).
+    if (hasPostcard) return "postcard-landscape";
 
     if (has2x6)      return "2x6";
     if (has4x6)      return "4x6";
@@ -1269,9 +1570,18 @@ const templateModule = (() => {
     return "2x6"; // fallback
   }
 
+  // Display order of the categories - same as the tab order in index.html and the admin Templates tab.
+  const CATEGORY_ORDER = ["originals", "designs", "frameless", "vintage", "postcard", "accessories", "flipbook"];
+  function _categoryRank(t) {
+    const i = CATEGORY_ORDER.indexOf(_getRawCategory(t));   // raw key: keeps Frameless → Vintage → Postcard order inside "Specialty Print"
+    return i === -1 ? CATEGORY_ORDER.length : i;
+  }
+
   function _getFilteredTemplates() {
     const all = (typeof STRIP_DESIGNS !== "undefined" ? STRIP_DESIGNS : []);
-    if (_activeCategory === "all") return all;
+    // "All": group by category in the order above. Array.sort is stable, so templates keep
+    // their existing order (the admin sort order) inside each category.
+    if (_activeCategory === "all") return [...all].sort((a, b) => _categoryRank(a) - _categoryRank(b));
     return all.filter(t => _getCategory(t) === _activeCategory);
   }
 
@@ -1293,7 +1603,7 @@ const templateModule = (() => {
     // swipe/drag to see every template without pagination arrows.
     _carouselOffset = 0;
 
-    _filteredTemplates.forEach((tmpl) => {
+    _filteredTemplates.forEach((tmpl, cardIndex) => {
       const frameType = _getFrameType(tmpl);
       const isActive  = String(tmpl.id) === String(sessionState.design);
 
@@ -1302,6 +1612,8 @@ const templateModule = (() => {
       card.type = "button";
       card.dataset.templateId = tmpl.id;
       card.dataset.frameType  = frameType;
+      // Stagger index for the ease-out entrance (see transitions.css → templateCardEaseIn).
+      card.style.setProperty("--tpl-i", String(Math.min(cardIndex, 9)));
 
       // Size badge
       const sizeBadge = document.createElement("span");
@@ -1323,7 +1635,10 @@ const templateModule = (() => {
           "long-duo":  "Long Duo",
           "long-mini": "Long Mini",
           "film-duo":  "Film Duo",
-          "wide-mini": "Wide Mini"
+          "wide-mini": "Wide Mini",
+          "vintage-2x6": "Vintage 2×6",
+          "frameless-strip": "Frameless Strip",
+          "postcard-landscape": "Postcard (Landscape)"
         };
         const cssKey = frameType.replace(/-/g, "-");
         sizeBadge.className = `template-size-badge template-size-badge--${cssKey}`;
@@ -1340,7 +1655,8 @@ const templateModule = (() => {
       label.className = "template-card-label";
       label.textContent = tmpl.label || tmpl.name || "Template";
 
-      card.appendChild(sizeBadge);
+      // Size badges (2×6 / 4×6 / Wide Mini / Long Mini / Long Duo …) are no longer shown on the cards.
+      // The badge is still built above — re-add `card.appendChild(sizeBadge);` here to show it again.
       card.appendChild(thumb);
       card.appendChild(label);
 
@@ -1420,7 +1736,10 @@ const templateModule = (() => {
       "long-duo":  "Long Duo",
       "long-mini": "Long Mini",
       "film-duo":  "Film Duo",
-      "wide-mini": "Wide Mini"
+      "wide-mini": "Wide Mini",
+      "vintage-2x6": "Vintage Frame (2×6)",
+      "frameless-strip": "Frameless Strip",
+      "postcard-landscape": "Postcard (Landscape, 6×4)"
     };
     sizeEl.textContent = frameSizeLabels[ft] || ft;
   }
@@ -1469,10 +1788,17 @@ const templateModule = (() => {
       // Wire category tabs — done once only
       document.querySelectorAll(".template-cat-tab").forEach(tab => {
         tab.addEventListener("click", () => {
+          const changed = tab.dataset.cat !== _activeCategory;
           document.querySelectorAll(".template-cat-tab").forEach(t => t.classList.remove("active"));
           tab.classList.add("active");
           _activeCategory = tab.dataset.cat;
           _carouselOffset = 0;
+          // A different category: start from the first card, then the new cards ease in one by one
+          // (the entrance is the .animating class _renderCarousel() already restarts on every render).
+          if (changed) {
+            const outer = document.querySelector(".template-carousel-track-outer");
+            if (outer) outer.scrollLeft = 0;
+          }
           _renderCarousel();
         });
       });
@@ -1492,6 +1818,12 @@ const templateModule = (() => {
           _startShooting();
         });
       }
+
+      // The carousel is horizontal-only. A selected card grows (scale + label push) past its box, which
+      // makes the container scrollable vertically even with overflow-y:hidden (focus / scroll anchoring
+      // can then nudge it), briefly exposing the bottom part of a template. Pin it to the top.
+      const outerEl = document.querySelector(".template-carousel-track-outer");
+      if (outerEl) outerEl.addEventListener("scroll", () => { if (outerEl.scrollTop !== 0) outerEl.scrollTop = 0; }, { passive: true });
 
       _wired = true;
     }
@@ -1530,9 +1862,36 @@ const templateModule = (() => {
 })();
 
 /* ──────────────────────────────────────────────────────────────────────────
+ * DEFAULT LIVE VIEW MODE (Studrio Drop) — the camera mode every guest starts in
+ *   2x6 (landscape live view) → Zoom   ·   4x6 (portrait live view) → Wide
+ * Any other frame type keeps the factory default (Wide). Flipbook has its own flow and is left alone.
+ * Zoom used to carry over from the previous guest; this also resets it for each new session.
+ * ────────────────────────────────────────────────────────────────────────── */
+function _applyDefaultLiveViewMode() {
+  const ft = sessionState.frameType;
+  if (ft === "flipbook") return;
+  const zoomIn = (ft === "2x6" || ft === "keychain");   // "keychain" is shot in the 2x6 layout (see _startShooting)
+  setFixedZoom(zoomIn ? 1.5 : 1.0);
+}
+
+/* ──────────────────────────────────────────────────────────────────────────
  * START SHOOTING — shared helper called from template NEXT and timer
  * ────────────────────────────────────────────────────────────────────────── */
-function _startShooting() {
+function _startShooting(skipBoothEntry = false) {
+  // Studrio Drop: after template selection, the main display shows a 15-second
+  // "Get Inside the Booth" countdown (js/booth-entry.js) BEFORE the session
+  // begins; when it ends it calls back into _startShooting(true), which runs the
+  // original flow below unchanged. booth-entry.js is only loaded in Drop mode, so
+  // in Studrio Booth (Standard) `boothEntry` is undefined and this is skipped.
+  if (!skipBoothEntry && typeof boothEntry !== "undefined") {
+    if (boothEntry.isRunning()) return;   // ignore repeat taps / timer re-entry mid-countdown
+    // Drop: pick the default live view mode for this template BEFORE the 15 s Get Inside preview opens, so the
+    // guest starts from it (and keeps whatever they change there — _startShooting(true) does not touch it).
+    _applyDefaultLiveViewMode();
+    boothEntry.run(() => _startShooting(true));
+    return;
+  }
+
   kioskTimer.hide();
 
   // Sanity-check: template must have been selected on page-template.
@@ -1581,7 +1940,7 @@ function _startShooting() {
   // too just so the page never flashes a stale "8" total from a previous
   // build before that runs.
   const ptEl = document.getElementById("photosTakenCount");
-  if (ptEl) ptEl.innerHTML = '0<span class="photos-taken-slash">/</span><span class="photos-taken-total">20</span>';
+  if (ptEl) ptEl.innerHTML = '0<span class="photos-taken-slash">/</span><span class="photos-taken-total">' + ((window.BOOTH_MODE && window.BOOTH_MODE.maxPhotos) || 20) + '</span>';
   const ptLabelEl = document.getElementById("photosTakenLabel");
   if (ptLabelEl) ptLabelEl.textContent = "Photos Taken";
 
@@ -1635,27 +1994,15 @@ const uploadProgress = (() => {
     if (countdownEl) countdownEl.hidden = true;
   }
 
+  /*
+   * SINGLE-TIMER RULE: the Print & QR page has exactly ONE countdown — the kiosk timer
+   * started in printingModule.init() (printing.js). This used to start a second, visible
+   * 30 s "Returning to start" countdown when the upload finished, which raced the kiosk
+   * timer and could send the guest home while work was still running. complete()/error()
+   * still call this, but it now only clears the safety timer; it never starts a countdown.
+   */
   function _startQrCountdown() {
     if (_safetyTimer) { clearTimeout(_safetyTimer); _safetyTimer = null; }
-    if (_qrCountdownTimer) return; // already counting down
-
-    let secondsLeft = QR_COUNTDOWN_SECONDS;
-    if (countdownNumberEl) countdownNumberEl.textContent = secondsLeft;
-    if (countdownEl) countdownEl.hidden = false;
-
-    _qrCountdownTimer = setInterval(() => {
-      secondsLeft -= 1;
-      if (countdownNumberEl) countdownNumberEl.textContent = Math.max(secondsLeft, 0);
-      if (secondsLeft <= 0) {
-        clearInterval(_qrCountdownTimer);
-        _qrCountdownTimer = null;
-        // ── Audio: begin main → standby crossfade as the kiosk returns home ──
-        if (typeof audioManager !== "undefined") {
-          audioManager.onPrintingDone();
-        }
-        _fadeToWhiteThenReset();
-      }
-    }, 1000);
   }
 
   return {
@@ -1667,14 +2014,9 @@ const uploadProgress = (() => {
       if (label) { label.textContent = "Uploading your photos…"; }
       if (hint)  { hint.textContent = "Your digital copy will be ready soon"; }
 
-      // Safety net: if complete() or error() never fires (no network + no error
-      // callback), start the countdown after 25s so the kiosk never gets stuck.
-      if (_safetyTimer) clearTimeout(_safetyTimer);
-      _safetyTimer = setTimeout(() => {
-        _safetyTimer = null;
-        console.warn("[uploadProgress] Safety timer fired — starting QR countdown (upload may be stalled or offline).");
-        _startQrCountdown();
-      }, 25000);
+      // (The old 25 s safety timer that force-started the second countdown was removed with that
+      //  countdown — printing.js's single timer plus its 75 s cap now bound this page.)
+      if (_safetyTimer) { clearTimeout(_safetyTimer); _safetyTimer = null; }
     },
 
     set(fraction) {
@@ -1717,6 +2059,13 @@ const uploadProgress = (() => {
  * countdown reaches zero (see uploadProgress._startQrCountdown above).
  */
 function _fadeToWhiteThenReset() {
+  // Print & QR → Template: fade out, Studrio logo reveal, logo fades, Template elements fade in
+  // (js/transitions.js). The legacy white fade below remains as the fallback.
+  if (typeof studrioTransition !== "undefined" && typeof studrioTransition.returnHome === "function") {
+    studrioTransition.returnHome(() => resetSessionAndRestart());
+    return;
+  }
+
   const overlay = document.getElementById("whiteFadeOverlay");
   if (!overlay) { resetSessionAndRestart(); return; }
 
@@ -1769,6 +2118,9 @@ _origDesignNext.addEventListener("click", async () => {
       console.warn("[app] Could not link ticket to session:", e.message || e);
     });
   }
+
+  // Print & QR reached — the ticket's 5-digit code can no longer be used.
+  _queueFinishTicket();
 });
 
 /*
@@ -1819,6 +2171,8 @@ async function resetSessionAndRestart() {
       if (typeof stripModule !== "undefined") stripModule._imageCache.delete(s.videoUrl);
       URL.revokeObjectURL(s.videoUrl);
     }
+    // Drop booth: the small Photo Selection thumbnail (shooting-drop.js) — not present in Standard
+    if (s.thumbUrl) URL.revokeObjectURL(s.thumbUrl);
   });
 
   // Flipbook cleanup — revoke the 3 recorded-clip URLs; flipbookFrames are
@@ -1837,11 +2191,19 @@ async function resetSessionAndRestart() {
   sessionState.selectedFlipbookVideo = null;
   sessionState.flipbookFrames        = [];
 
-  // Mark ticket as COMPLETED before resetting (fire-and-forget)
-  if (sessionState.ticketId) {
-    queueTickets.completeTicket(sessionState.ticketId).catch((e) => {
-      console.warn("[resetSession] Could not complete ticket:", e.message || e);
-    });
+  // Make sure the ticket is COMPLETED before resetting (fire-and-forget).
+  // Normally already done when the guest reached Print & QR; completeAtPrint()
+  // only touches CALLED / IN_SESSION tickets, so this is a no-op in that case.
+  // Skipped when QUEUE_ENABLED is false — no ticket was issued.
+  if (QUEUE_ENABLED && sessionState.ticketId) {
+    // Captured now — sessionState.ticketId / ticketLine are cleared a few lines below.
+    const _doneLine = sessionState.ticketLine;
+    queueTickets.completeAtPrint(sessionState.ticketId)
+      .catch((e) => {
+        console.warn("[resetSession] Could not complete ticket:", e.message || e);
+      })
+      // Session is done → call the next guest in this line (see _queueAutoCallNext).
+      .then(() => _queueAutoCallNext(_doneLine));
   }
 
   sessionState.id        = Date.now().toString(36);
@@ -1859,6 +2221,8 @@ async function resetSessionAndRestart() {
 
   // Reset ticket state
   sessionState.ticketId       = null;
+  sessionState.ticketPin      = null;
+  sessionState._ticketFinished = false;
   sessionState.ticketNumber   = null;
   sessionState.ticketLine     = null;
   sessionState.ticketCopies   = null;
@@ -1869,6 +2233,16 @@ async function resetSessionAndRestart() {
   sessionState.addonChoice           = "none";
   sessionState.keychainAddonSelected = false;
   sessionState._isKeychain           = false;
+  sessionState.convertToKeychain     = false;
+  sessionState.convertToMiniWide     = false;
+
+  // Vintage Frames filter back to Original; drop the filtered-slot cache (it holds the last guest's photos)
+  sessionState.vintageFilter         = "none";
+  if (typeof vintageFilter !== "undefined") vintageFilter.setActive("none");
+  if (typeof stripModule !== "undefined" && stripModule._vfCache) stripModule._vfCache.clear();
+
+  // Next guest starts with mirroring ON again (a previous guest may have toggled it off)
+  applyDefaultMirror();
 
   // Cancel the 30s QR countdown and hide it, in case reset was triggered
   // some other way while it was still running.
@@ -1910,9 +2284,10 @@ async function resetSessionAndRestart() {
     console.warn("[resetSession] attachPreview failed (non-fatal):", e.message || e);
   }
 
-  // Reset ticket scan UI (kept in case queue is re-enabled later)
-  if (typeof kioskQrScanner !== "undefined") {
-    try { kioskQrScanner.reset(); } catch (e) { /* no-op when bypassed */ }
+  // Reset ticket scan UI (kept in case queue is re-enabled later).
+  // Skipped when QUEUE_ENABLED is false — scanner is not active.
+  if (QUEUE_ENABLED && typeof kioskQrScanner !== "undefined") {
+    try { kioskQrScanner.reset(); } catch (e) { /* no-op */ }
   }
 
   // Return to the Queue / QR ticket page for the next guest.
@@ -1981,6 +2356,26 @@ function _updatePoseOverlay() {
   // it correctly for 4×6 templates (see #shootingPreviewFrame[data-frame="4x6"]).
   const previewFrame = document.getElementById("shootingPreviewFrame");
   if (previewFrame) previewFrame.dataset.frame = sessionState.frameType || "2x6";
+
+  // The 4×6 live view must use the EXACT aspect ratio of the 4×6 canvas that
+  // Photo Selection composites (strip.js → LAYOUT_CONFIGS["4x6"]). Published on
+  // :root so the Photo Taking frame and the booth-entry live view share it.
+  try {
+    const cfg = (typeof LAYOUT_CONFIGS !== "undefined") ? LAYOUT_CONFIGS["4x6"] : null;
+    if (cfg && cfg.canvasWidth && cfg.canvasHeight) {
+      document.documentElement.style.setProperty("--live-4x6-ratio", `${cfg.canvasWidth} / ${cfg.canvasHeight}`);
+    }
+  } catch (_) { /* fall back to the CSS default (2 / 3) */ }
+
+  // Vintage Frames (2×6) have their own live-view size (LAYOUT_CONFIGS["vintage-2x6"].liveView, 869.06 × 1039.34).
+  // Only the aspect ratio is published; style-redesign.css scales the box to fit the screen.
+  try {
+    const lv = (typeof LAYOUT_CONFIGS !== "undefined" && LAYOUT_CONFIGS["vintage-2x6"])
+      ? LAYOUT_CONFIGS["vintage-2x6"].liveView : null;
+    if (lv && lv.w && lv.h) {
+      document.documentElement.style.setProperty("--live-vintage-ratio", `${lv.w} / ${lv.h}`);
+    }
+  } catch (_) { /* fall back to the CSS default */ }
 }
 
 /* ── Page 6: Printing status subtitle update ────────────────────────────── */
@@ -2009,3 +2404,423 @@ uploadProgress.complete = function(...args) {
     audioManager.playQrCode();
   }
 };
+
+/* ──────────────────────────────────────────────────────────────────────────
+ * QUEUE SYSTEM — minor update (page-ticket)
+ * Template deck (random thumbnails, one swapped every 2 s with a beat) · PIN result shown by the
+ * PIN field's border colour · 1-minute screensaver · Queue → Template Selection fade transition.
+ * Styles: style-redesign.css ("QUEUE SYSTEM" section). Watches the DOM that queue-ticket-kiosk.js /
+ * ticket-redesign.js update; it does not touch them.
+ * ────────────────────────────────────────────────────────────────────────── */
+(function installQueueRedesign() {
+
+  /* ── tunables ─────────────────────────────────────────────────────────── */
+  const DECK_SWAP_MS      = 2000;                 // one card replaced every 2 s
+  const BEAT_MS           = 720;                  // length of the beat animation
+  const BEAT_SWAP_AT_MS   = 230;                  // image changes at the peak of the beat
+  const SCREENSAVER_MS    = 60 * 1000;            // 1 minute of inactivity
+  const SCREENSAVER_PAGES = ['ticket'];           // pages where the screensaver may start (add 'template' to extend)
+  const INVALID_CLEAR_MS  = 4000;                 // red border resets after this (or on the next key press)
+  const SLIDE_MS          = 700;                  // each white page's slide
+  const SLIDE_STAGGER_MS  = 150;                  // second page follows the first by this much
+  const SLIDE_EASE        = 'cubic-bezier(0.16, 1, 0.3, 1)';   // ease-out
+  const FADE_MS           = 380;                  // Queue → Template Selection: white fade out, then fade in
+  const LOGO_SRC          = 'assets/designs/Logo.png';
+
+  /* Slot layouts for the fan (left/top = % of #queueDeck, rot = deg, z = stacking). Matches the reference:
+     strips and sheets overlapping, slightly rotated, the right-most card in front. */
+  const SLOTS = {
+    4: [
+      { left: 0,  top: 15, rot: -4, z: 1 },
+      { left: 16, top: 20, rot: -2, z: 2 },
+      { left: 37, top: 11, rot:  1, z: 3 },
+      { left: 58, top: 0,  rot:  4, z: 4 }
+    ],
+    5: [
+      { left: 0,  top: 15, rot: -4, z: 1 },
+      { left: 14, top: 21, rot: -2, z: 2 },
+      { left: 30, top: 10, rot:  1, z: 3 },
+      { left: 46, top: 18, rot:  3, z: 4 },
+      { left: 63, top: 2,  rot:  5, z: 5 }
+    ]
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const kiosk = () => $('kiosk');
+  const reduced = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const activePageName = () => {
+    const p = document.querySelector('.page.active');
+    return p ? (p.dataset.page || '') : '';
+  };
+  const onTicket = () => activePageName() === 'ticket';
+  const rand = (n) => Math.floor(Math.random() * n);
+
+  let screensaverOn = false;
+  let slideBusy     = false;
+
+
+  /* ══════════════════════════════════════════════════════════════════════
+   * 1. TEMPLATE DECK
+   * ══════════════════════════════════════════════════════════════════════ */
+  let deckCards = [];            // [{ el, img, url, rot }]
+  let deckTimer = null;
+  let deckBuilt = false;
+
+  /* Thumbnails of the downloaded templates. STRIP_DESIGNS is a top-level `let` in strip.js (not on window). */
+  function templatePool() {
+    if (typeof STRIP_DESIGNS === 'undefined' || !Array.isArray(STRIP_DESIGNS)) return [];
+    const seen = new Set();
+    return STRIP_DESIGNS.filter((t) => {
+      if (!t || !t.thumbnail || seen.has(t.thumbnail)) return false;
+      const cat = String(t.category || '').toLowerCase();
+      if (cat === 'flipbook' || cat === 'accessories') return false;     // different shape — not part of the strip fan
+      seen.add(t.thumbnail);
+      return true;
+    }).map((t) => t.thumbnail);
+  }
+
+  function shuffle(a) {
+    for (let i = a.length - 1; i > 0; i--) { const j = rand(i + 1); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+
+  function buildDeck() {
+    const host = $('queueDeck');
+    if (!host) return false;
+    const pool = templatePool();
+    if (!pool.length) return false;                            // templates not loaded yet — retried by the poll below
+
+    const count  = Math.min(pool.length, Math.random() < 0.5 ? 4 : 5);   // 4–5 cards (fewer if fewer templates exist)
+    const slots  = SLOTS[count] || SLOTS[4].slice(0, count);
+    const picks  = shuffle(pool.slice()).slice(0, count);
+
+    host.innerHTML = '';
+    deckCards = slots.map((slot, i) => {
+      const el = document.createElement('div');
+      el.className = 'queue-deck-card';
+      el.style.setProperty('--qd-left', slot.left + '%');
+      el.style.setProperty('--qd-top',  slot.top  + '%');
+      el.style.setProperty('--qd-rot',  slot.rot  + 'deg');
+      el.style.setProperty('--qd-z',    String(slot.z));
+      const img = document.createElement('img');
+      img.alt = '';
+      img.draggable = false;
+      img.src = picks[i];
+      el.appendChild(img);
+      host.appendChild(el);
+      return { el, img, url: picks[i], rot: slot.rot, z: slot.z, swapping: false };
+    });
+    deckBuilt = true;
+    return true;
+  }
+
+  function preload(url) {
+    return new Promise((resolve) => {
+      const im = new Image();
+      im.onload  = () => resolve(true);
+      im.onerror = () => resolve(false);
+      im.src = url;
+    });
+  }
+
+  /* Replace one random card with a template that is not on screen. */
+  async function swapOne() {
+    if (!deckBuilt || !deckCards.length) return;
+    const shown  = new Set(deckCards.map((c) => c.url));
+    const fresh  = templatePool().filter((u) => !shown.has(u));
+    if (!fresh.length) return;
+
+    const card = deckCards[rand(deckCards.length)];
+    if (card.swapping) return;
+    const url = fresh[rand(fresh.length)];
+    card.swapping = true;
+    try {
+      if (!(await preload(url))) return;                       // never swap in a broken image
+      if (!onTicket() || screensaverOn || slideBusy) return;   // the page changed while it loaded
+
+      // The card stays exactly where it is (no scale, no z-index change, so it never moves forward or overlaps its
+      // neighbours): only its picture dips out and back in while the template is swapped.
+      const dur = reduced() ? 1 : BEAT_MS;
+      const anim = card.img.animate([
+        { opacity: 1,    offset: 0 },
+        { opacity: 0.15, offset: 0.32 },
+        { opacity: 0.15, offset: 0.42 },
+        { opacity: 1,    offset: 1 }
+      ], { duration: dur, easing: 'ease-in-out' });
+
+      setTimeout(() => { card.img.src = url; card.url = url; }, reduced() ? 0 : BEAT_SWAP_AT_MS);
+      await anim.finished.catch(() => {});
+    } finally {
+      card.swapping = false;
+    }
+  }
+
+  function startDeck() {
+    if (!deckBuilt) buildDeck();
+    if (deckTimer) return;
+    deckTimer = setInterval(() => {
+      if (document.hidden || screensaverOn || slideBusy || !onTicket()) return;
+      if (!deckBuilt) { buildDeck(); return; }
+      swapOne();
+    }, DECK_SWAP_MS);
+  }
+
+  function stopDeck() {
+    clearInterval(deckTimer);
+    deckTimer = null;
+  }
+
+  /* a new random set for every guest: rebuilt each time the Queue page is shown */
+  function refreshDeck() {
+    deckBuilt = false;
+    buildDeck();
+  }
+
+
+  /* ══════════════════════════════════════════════════════════════════════
+   * 2. PIN RESULT → BORDER COLOUR
+   * ══════════════════════════════════════════════════════════════════════ */
+  let invalidTimer = null;
+
+  function setPinState(state) {                                // 'valid' | 'invalid' | ''
+    const field = $('ticketPinDisplay');
+    if (!field) return;
+    clearTimeout(invalidTimer);
+    if (state) field.setAttribute('data-state', state); else field.removeAttribute('data-state');
+    if (state === 'invalid') invalidTimer = setTimeout(() => setPinState(''), INVALID_CLEAR_MS);
+  }
+
+  function syncPinStateFromPanel() {
+    const panel = $('ticketInfoPanel');
+    if (!panel) return;
+    if (panel.classList.contains('validated')) setPinState('valid');
+    else if (panel.classList.contains('error')) setPinState('invalid');
+    else if (panel.classList.contains('loading')) setPinState('');        // checking — neutral border
+  }
+
+  /* Fallback for when the kiosk script only signals through the (now hidden) message element's class. */
+  function syncPinStateFromMsg() {
+    const msg = $('ticketPinMsg');
+    if (!msg) return;
+    const c = msg.className || '';
+    if (/(^|[\s_-])(err|error|invalid|bad|wrong|fail)/i.test(c)) setPinState('invalid');
+    else if (/(^|[\s_-])(ok|success|valid|good)/i.test(c))       setPinState('valid');
+  }
+
+  function wirePinState() {
+    const panel = $('ticketInfoPanel');
+    if (panel) new MutationObserver(syncPinStateFromPanel).observe(panel, { attributes: true, attributeFilter: ['class'] });
+    const msg = $('ticketPinMsg');
+    if (msg) new MutationObserver(syncPinStateFromMsg).observe(msg, { attributes: true, attributeFilter: ['class'] });
+
+    // The next key press starts a fresh attempt: drop a red border straight away.
+    const pad = $('ticketPinPad');
+    if (pad) pad.addEventListener('pointerdown', () => {
+      const f = $('ticketPinDisplay');
+      if (f && f.getAttribute('data-state') === 'invalid') setPinState('');
+    }, true);
+  }
+
+
+  /* ══════════════════════════════════════════════════════════════════════
+   * 3. SCREENSAVER
+   * ══════════════════════════════════════════════════════════════════════ */
+  let lastActivity = Date.now();
+  let ssEl = null;
+
+  function ensureScreensaver() {
+    if (ssEl && ssEl.isConnected) return ssEl;
+    ssEl = document.createElement('div');
+    ssEl.id = 'queueScreensaver';
+    ssEl.setAttribute('aria-hidden', 'true');
+    ssEl.innerHTML =
+      '<img class="qss-logo" src="' + LOGO_SRC + '" alt="" onerror="this.style.display=\'none\'">' +
+      '<div class="qss-hint">Tap the screen to open</div>';
+    kiosk().appendChild(ssEl);
+    // pointerdown + click both wake; whichever comes first wins, and the tap is swallowed here
+    ssEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); wake(); }, true);
+    ssEl.addEventListener('click',       (e) => { e.stopPropagation(); wake(); }, true);
+    return ssEl;
+  }
+
+  function guestIsMidEntry() {
+    // Don't black the screen out while a ticket is being checked / has just been accepted.
+    const panel = $('ticketInfoPanel');
+    return !!(panel && (panel.classList.contains('loading') || panel.classList.contains('validated')));
+  }
+
+  function showScreensaver() {
+    if (screensaverOn) return;
+    const el = ensureScreensaver();
+    screensaverOn = true;
+    // A half-typed code from the last guest must not be waiting behind the screensaver.
+    const clr = document.querySelector('#ticketPinPad [data-pin-key="clear"]');
+    const val = $('ticketPinValue');
+    if (clr && val && val.textContent.trim()) clr.click();
+    setPinState('');
+    el.classList.remove('waking');
+    void el.offsetWidth;
+    el.classList.add('on');
+  }
+
+  function hideScreensaver(fast) {
+    if (!screensaverOn || !ssEl) return;
+    screensaverOn = false;
+    if (fast) ssEl.style.transition = 'none';
+    ssEl.classList.add('waking');
+    ssEl.classList.remove('on');
+    if (fast) { void ssEl.offsetWidth; ssEl.style.transition = ''; }
+  }
+
+  function wake() {
+    lastActivity = Date.now();
+    hideScreensaver(false);
+  }
+
+  function noteActivity() {
+    if (screensaverOn) return;                                 // the overlay's own handler wakes it
+    lastActivity = Date.now();
+  }
+
+  function wireScreensaver() {
+    ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'wheel'].forEach((ev) =>
+      document.addEventListener(ev, noteActivity, { capture: true, passive: true }));
+
+    setInterval(() => {
+      if (screensaverOn) {
+        if (!onTicket()) hideScreensaver(true);                // kiosk moved on (staff action etc.) — never leave it black
+        return;
+      }
+      if (slideBusy || document.hidden) { lastActivity = Date.now(); return; }
+      if (!SCREENSAVER_PAGES.includes(activePageName())) { lastActivity = Date.now(); return; }
+      if (guestIsMidEntry()) { lastActivity = Date.now(); return; }
+      if (Date.now() - lastActivity >= SCREENSAVER_MS) showScreensaver();
+    }, 1000);
+  }
+
+
+  /* ══════════════════════════════════════════════════════════════════════
+   * 4. SLIDE TRANSITION  (Queue → Template Selection)
+   * ══════════════════════════════════════════════════════════════════════ */
+  let slideEl = null;
+
+  function ensureSlide() {
+    if (slideEl && slideEl.isConnected) return slideEl;
+    slideEl = document.createElement('div');
+    slideEl.id = 'qSlide';
+    slideEl.setAttribute('aria-hidden', 'true');
+    slideEl.innerHTML =
+      '<div class="qs-panel qs-b"></div>' +
+      '<div class="qs-panel qs-a"><img class="qs-logo" src="' + LOGO_SRC + '" alt="" draggable="false" onerror="this.style.display=\'none\'"></div>';
+    kiosk().appendChild(slideEl);
+    return slideEl;
+  }
+
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function slide(el, from, to, delay) {
+    const dur = reduced() ? 1 : SLIDE_MS;
+    return el.animate(
+      [{ transform: `translateX(${from})` }, { transform: `translateX(${to})` }],
+      { duration: dur, delay: reduced() ? 0 : delay, easing: SLIDE_EASE, fill: 'forwards' }
+    ).finished.catch(() => {});
+  }
+
+  function fade(el, from, to) {
+    const dur = reduced() ? 1 : FADE_MS;
+    return el.animate([{ opacity: from }, { opacity: to }], { duration: dur, easing: 'ease-in-out', fill: 'forwards' }).finished.catch(() => {});
+  }
+
+  async function slideToTemplate(inner) {
+    slideBusy = true;
+    const root = ensureSlide();
+    const a = root.querySelector('.qs-a');
+    const b = root.querySelector('.qs-b');
+    try {
+      root.classList.add('on');
+
+      // simple fade: white fades in over the Queue page...
+      b.style.transform = 'translateX(0)';
+      a.style.display = 'none';                                // the logo page is not used by the fade
+      await fade(b, 0, 1);
+
+      // switch the page underneath (transitions.js / animations-redesign.js are skipped for this hop)
+      window.__stBypassNav = true;
+      try { inner('template'); } finally { window.__stBypassNav = false; }
+      await wait(reduced() ? 0 : 450);                         // templateModule.init() runs 80 ms after goToPage; let the cards render
+
+      // ...then fades out again to reveal Template Selection
+      await fade(b, 1, 0);
+    } catch (e) {
+      console.warn('[queue-redesign] slide transition failed:', e);
+      if (activePageName() === 'ticket') { window.__stBypassNav = true; try { inner('template'); } finally { window.__stBypassNav = false; } }
+    } finally {
+      [a, b].forEach((p) => { p.getAnimations().forEach((an) => an.cancel()); });
+      a.style.display = ''; b.style.transform = '';            // back to the off-screen start state
+      root.classList.remove('on');
+      slideBusy = false;
+      lastActivity = Date.now();
+    }
+  }
+
+  function installSlide() {
+    if (typeof window.goToPage !== 'function' || window.goToPage.__qSlide) return;
+    const inner = window.goToPage;
+    const wrapped = function (pageName) {
+      if (!window.__stBypassNav && !slideBusy && pageName === 'template' && onTicket()) {
+        slideToTemplate(inner);
+        return;
+      }
+      return inner.apply(this, arguments);
+    };
+    wrapped.__qSlide = true;
+    wrapped.__stWrapped = inner.__stWrapped;                   // keep transitions.js's "already installed" flag
+    window.goToPage = wrapped;
+  }
+
+
+  /* ══════════════════════════════════════════════════════════════════════
+   * boot
+   * ══════════════════════════════════════════════════════════════════════ */
+  function watchTicketPage() {
+    const page = document.getElementById('page-ticket');
+    if (!page) return;
+    let wasActive = page.classList.contains('active');
+    new MutationObserver(() => {
+      const nowActive = page.classList.contains('active');
+      if (nowActive && !wasActive) {                           // arrived on the Queue page: new guest
+        setPinState('');
+        refreshDeck();
+        startDeck();
+        lastActivity = Date.now();
+      } else if (!nowActive && wasActive) {
+        stopDeck();
+        setPinState('');
+        hideScreensaver(true);
+      }
+      wasActive = nowActive;
+    }).observe(page, { attributes: true, attributeFilter: ['class'] });
+    if (wasActive) startDeck();
+  }
+
+  function boot() {
+    if (!document.getElementById('page-ticket')) return;      // inside.html: nothing to do
+    wirePinState();
+    wireScreensaver();
+    watchTicketPage();
+
+    // Templates arrive after boot (asset-sync): build the first deck as soon as thumbnails exist.
+    const poll = setInterval(() => {
+      if (deckBuilt) { clearInterval(poll); return; }
+      if (onTicket() && buildDeck()) { clearInterval(poll); startDeck(); }
+    }, 1000);
+
+    // transitions.js installs its goToPage wrapper 60 ms after load — wrap on top of it afterwards.
+    setTimeout(installSlide, 200);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+  console.log('[queueRedesign] Installed.');
+})();

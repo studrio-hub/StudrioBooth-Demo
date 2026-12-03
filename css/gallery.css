@@ -2,15 +2,24 @@
  * GALLERY.CSS — Digital gallery page (g/index.html)
  * FotoShare-style carousel layout: full-bleed dark media viewer,
  * swipeable items, filmstrip thumbnails, per-item download buttons.
- * Palette: near-black bg, Studrio orange-yellow accent, white text.
+ * Palette: near-black bg (#141414), Studrio yellow accent, white text. Fonts: the kiosk's Clash Grotesk.
  */
 
-/* ── Google Font (matches kiosk) ──────────────────────────────────────────── */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+/* ── Fonts (same files + stack as the kiosk — css/style.css) ──────────────── */
+@font-face { font-family: 'Clash Grotesk'; src: url('../assets/fonts/ClashGrotesk-Light.woff2') format('woff2'); font-weight: 300; font-display: swap; }
+@font-face { font-family: 'Clash Grotesk'; src: url('../assets/fonts/ClashGrotesk-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Clash Grotesk'; src: url('../assets/fonts/ClashGrotesk-Medium.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Clash Grotesk'; src: url('../assets/fonts/ClashGrotesk-Semibold.woff2') format('woff2'); font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Clash Grotesk'; src: url('../assets/fonts/ClashGrotesk-Bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Pretendard'; src: url('../assets/fonts/Pretendard-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Pretendard'; src: url('../assets/fonts/Pretendard-Medium.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Pretendard'; src: url('../assets/fonts/Pretendard-SemiBold.woff2') format('woff2'); font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Pretendard'; src: url('../assets/fonts/Pretendard-Bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
 
 /* ── Design tokens ────────────────────────────────────────────────────────── */
 :root {
-  --bg:           #0d0d0d;
+  --font-ui:      'Clash Grotesk', 'Pretendard', system-ui, -apple-system, sans-serif;   /* same stack as the kiosk */
+  --bg:           #141414;
   --bg-elevated:  #161616;
   --bg-card:      #1a1a1a;
   --text:         #f0f0f0;
@@ -20,7 +29,7 @@
   --accent-end:   #f0c231;
   --accent-mid:   #f5a623;
   --border:       rgba(255,255,255,0.07);
-  --thumb-active: #f0c231;
+  --thumb-active: #ffe465;   /* kiosk --ui-yellow */
   --error:        #e0483f;
 }
 
@@ -31,7 +40,7 @@ html { -webkit-text-size-adjust: 100%; }
 body {
   background: var(--bg);
   color: var(--text);
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-family: var(--font-ui);
   min-height: 100svh;
   overflow: hidden; /* carousel handles all scrolling */
   overscroll-behavior: none;
@@ -46,42 +55,49 @@ body {
   position: relative;
 }
 
-/* ── Top bar ──────────────────────────────────────────────────────────────── */
+/* ── Top bar: title left · expiry pill centre · logo right ───────────────── */
 .gallery-topbar {
   position: relative;
   z-index: 20;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px 12px;
-  background: linear-gradient(to bottom, rgba(13,13,13,0.98) 0%, rgba(13,13,13,0) 100%);
+  column-gap: 12px;
+  padding: 20px 20px 14px;
+  background: var(--bg);
   pointer-events: none; /* let touches pass through to carousel */
   flex-shrink: 0;
 }
 
 .gallery-title {
+  grid-column: 1;
+  justify-self: start;
   font-size: 1.1rem;
-  font-weight: 700;
+  font-weight: 500;
   letter-spacing: -0.01em;
-  color: var(--text);
+  color: #ffffff;
+  white-space: nowrap;
   pointer-events: auto;
 }
 
 .gallery-logo {
-  height: 26px;
+  grid-column: 3;
+  justify-self: end;
+  height: 28px;
   width: auto;
+  max-width: 100%;
   flex-shrink: 0;
   object-fit: contain;
-  opacity: 0.85;
   pointer-events: auto;
 }
 
 .gallery-logo-text {
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-dim);
+  grid-column: 3;
+  justify-self: end;
+  font-size: 1.2rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #ffffff;
   white-space: nowrap;
   pointer-events: auto;
 }
@@ -91,8 +107,7 @@ body {
   flex: 1;
   position: relative;
   overflow: hidden;
-  /* negative top margin so media bleeds under the gradient topbar */
-  margin-top: -52px;
+  min-height: 0;
 }
 
 /* ── Carousel track — horizontal scroll snap ──────────────────────────────── */
@@ -110,29 +125,50 @@ body {
 .gallery-carousel::-webkit-scrollbar { display: none; }
 
 /* ── Individual slide ─────────────────────────────────────────────────────── */
+/* The media sits in a padded box (side gutters leave room for the download button and the nav arrows), so a photo
+   strip or video strip can never run under the button, the arrows or the filmstrip, and can never be taller or
+   wider than the slide. */
 .gallery-slide {
   flex: 0 0 100%;
   width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
   scroll-snap-align: start;
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  padding: 12px 64px 16px;
 }
 
 /* media inside a slide — contain, never crop */
 .gallery-slide img,
 .gallery-slide video {
   display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 0;
   max-width: 100%;
   max-height: 100%;
   width: auto;
   height: auto;
   object-fit: contain;
-  /* subtle border-like shadow so white-bg strips don't bleed into the page */
-  filter: drop-shadow(0 0 1px rgba(255,255,255,0.06));
+}
+
+/* The video is wrapped in an <a> (long-press → "Save Video"). A bare inline <a> has no height, so the video's
+   max-height:100% could not resolve and the strip ran past the screen. The link now fills the slide's content box
+   and centres the video inside it. */
+.gallery-slide-media-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* ── Item counter badge — top right of each slide ────────────────────────── */
@@ -150,23 +186,20 @@ body {
   background: rgba(0,0,0,0.35);
   padding: 4px 10px;
   border-radius: 999px;
+  display: none; /* redesign: not shown (it sat under the download button); still built by gallery.js */
 }
 
 /* ── Download button — top right corner of each slide ────────────────────── */
+/* Redesign: rounded yellow square at the top-right, level with the top of the strip. */
 .gallery-slide-download {
   position: absolute;
-  top: 56px;
-  right: 16px;
+  top: 12px;
+  right: 14px;
   width: 44px;
   height: 44px;
-  /* Square corners, black border — matches the kiosk's sb-btn-next /
-     sb-control-btn / printing-done-btn pattern exactly. */
-  border-radius: 0;
-  border: 1.5px solid #000000;
-  /* Ready/default state: Studrio yellow fill, matches .ready / .active
-     states across the kiosk (sb-btn-next, printing-done-btn.ready,
-     sb-control-btn.active all use this same #ffe165). */
-  background: #ffe165;
+  border-radius: 12px;
+  border: none;
+  background: var(--ui-yellow, #ffe465);
   color: #000000;
   display: flex;
   align-items: center;
@@ -179,7 +212,7 @@ body {
 }
 
 .gallery-slide-download:hover:not(:disabled) {
-  background: #c9a028; /* kiosk's --accent-dark hover shade */
+  background: #f0cf45;
 }
 
 .gallery-slide-download:active {
@@ -188,8 +221,7 @@ body {
 
 .gallery-slide-download:disabled,
 .gallery-slide-download.is-downloading {
-  /* Busy state mirrors the kiosk's disabled look: white bg, same black
-     border — not just a dimmed yellow. */
+  /* Busy state: white tile with the spinner. */
   background: #ffffff;
   cursor: wait;
   transform: none;
@@ -231,6 +263,7 @@ body {
   justify-content: space-between;
   pointer-events: none;
   z-index: 10;
+  display: none; /* redesign: the strip is not overlaid with a label bar; still built by gallery.js */
 }
 
 .gallery-slide-label-text {
@@ -246,7 +279,7 @@ body {
   position: absolute;
   /* 50% of the wrap + half the topbar bleed (52px/2) centres arrows
      within the visible media area below the gradient topbar */
-  top: calc(50% + 26px);
+  top: 50%;
   transform: translateY(-50%);
   z-index: 30;
   width: 40px;
@@ -281,12 +314,12 @@ body {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 16px 14px;
+  gap: 6px;
+  padding: 12px 16px calc(14px + env(safe-area-inset-bottom, 0px));
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  background: linear-gradient(to top, rgba(13,13,13,1) 0%, rgba(13,13,13,0.7) 100%);
+  background: var(--bg);
   /* make it feel like it's stuck to the bottom */
   position: relative;
   z-index: 20;
@@ -297,9 +330,9 @@ body {
   flex: 0 0 auto;
   width: 72px;
   height: 72px;
-  border-radius: 10px;
+  border-radius: 12px;
   overflow: hidden;
-  background: var(--bg-card);
+  background: #b3b3b3;   /* light-grey tile until the preview loads (reference) */
   border: 2.5px solid transparent;
   cursor: pointer;
   transition: border-color 0.15s ease, opacity 0.15s ease, transform 0.12s ease;
@@ -320,7 +353,7 @@ body {
   transform: scale(1.06);
 }
 
-.gallery-thumb:not(.is-active) { opacity: 0.55; }
+.gallery-thumb:not(.is-active) { opacity: 0.75; }
 
 /* Thumbnails that haven't loaded a preview yet (older sessions without a
    small thumbnail) show their number; video thumbnails are a plain play tile.
@@ -335,7 +368,7 @@ body {
 .gallery-thumb-num {
   font-size: 0.95rem;
   font-weight: 700;
-  color: var(--text-dim);
+  color: #4a4a4a;
   pointer-events: none;
 }
 
@@ -357,27 +390,22 @@ body {
   filter: drop-shadow(0 1px 3px rgba(0,0,0,0.6));
 }
 
-/* ── Expiry caption ────────────────────────────────────────────────────────── */
+/* ── Expiry pill (now inside the top bar, between the title and the logo) ───── */
 .gallery-expiry-badge {
+  grid-column: 2;
+  justify-self: center;
   display: flex;
   align-items: center;
-  gap: 6px;
-  position: absolute;
-  bottom: calc(72px + 10px + 14px + 8px); /* above filmstrip */
-  left: 50%;
-  transform: translateX(-50%);
-  background: rgba(0,0,0,0.55);
-  border: 1px solid var(--border);
+  justify-content: center;
+  background: #ffffff;
+  border: none;
   border-radius: 999px;
-  padding: 5px 14px;
-  font-size: 0.72rem;
+  padding: 5px 13px;
+  font-size: 0.75rem;
   font-weight: 500;
-  color: var(--text-dim);
+  color: #111111;
   white-space: nowrap;
-  z-index: 8;
   pointer-events: none;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
 }
 
 /* The badge sets display:flex above, which beats the UA [hidden] default —
@@ -394,12 +422,13 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  color: var(--text-dim);
+  gap: 4px;
+  color: #ffffff;
   font-size: 0.9rem;
-  z-index: 5;
+  z-index: 25;
   text-align: center;
   padding: 20px;
+  background: var(--bg);   /* covers the carousel until the logo loader completes */
 }
 
 /* CRITICAL: author stylesheets always beat the UA's [hidden]{display:none}
@@ -430,7 +459,7 @@ body {
   justify-content: center;
   text-align: center;
   padding: 40px 32px;
-  gap: 12px;
+  gap: 4px;
   z-index: 5;
 }
 
@@ -446,17 +475,64 @@ body {
   margin-bottom: 4px;
 }
 
+/* "Gallery Expired" / "Uploading Session" / "Gallery not found" share one look: big title, small line below. */
 .gallery-not-found-title {
-  font-size: 1.1rem;
-  font-weight: 700;
-  color: var(--text);
+  font-size: 2.1rem;
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  color: #ffffff;
 }
 
 .gallery-not-found-body {
-  font-size: 0.85rem;
-  color: var(--text-dim);
-  line-height: 1.65;
-  max-width: 280px;
+  font-size: 0.9rem;
+  font-weight: 400;
+  color: #ffffff;
+  line-height: 1.3;
+  max-width: 300px;
+}
+
+/* the expired screen is text only (reference) */
+#galleryExpired .gallery-not-found-icon { display: none; }
+
+/* ── Loading logo — the kiosk's loading reveal (css/transitions.css .st-logo*), white on dark ─────────────────
+   Outline of the logo with a solid copy revealed left → right behind a soft edge (gallery.js drives --gl-p). */
+.gallery-logo-loader {
+  position: relative;
+  width: min(46vw, 230px);
+}
+.gallery-logo-loader img {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.gallery-logo-loader .gl-base { filter: url(#galleryLogoOutline); }
+.gallery-logo-loader .gl-fill {
+  position: absolute;
+  inset: 0;
+  --gl-p: 0;
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(var(--gl-p) * 1% - 12%), transparent calc(var(--gl-p) * 1% - 1%));
+          mask-image: linear-gradient(90deg, #000 0, #000 calc(var(--gl-p) * 1% - 12%), transparent calc(var(--gl-p) * 1% - 1%));
+}
+/* text fallback if the logo image can't load */
+.gallery-logo-loader.gl-text img { display: none; }
+.gallery-logo-loader.gl-text::before {
+  content: "Studrio";
+  display: block;
+  font-size: 3rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+  text-align: center;
+}
+.gallery-sr-only {
+  position: absolute;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 /* ── Toast ─────────────────────────────────────────────────────────────────── */
@@ -501,7 +577,8 @@ body {
   .gallery-title  { font-size: 1rem; }
   .gallery-thumb  { width: 62px; height: 62px; border-radius: 8px; }
   .gallery-filmstrip { gap: 6px; padding: 8px 12px 12px; }
-  .gallery-slide-download { width: 40px; height: 40px; top: 52px; }
+  .gallery-slide-download { width: 40px; height: 40px; top: 10px; right: 12px; }
+  .gallery-slide { padding: 10px 56px 14px; }
   .gallery-nav-arrow { width: 34px; height: 34px; }
 }
 

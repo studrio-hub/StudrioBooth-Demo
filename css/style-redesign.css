@@ -20,7 +20,7 @@
  * 0. DESIGN TOKENS
  * ══════════════════════════════════════════════════════════════════════════ */
 :root {
-  --studrio-yellow:   #F0C231;
+  --studrio-yellow:   #FFD000;
   --studrio-yellow-2: #FFDD66;
   --studrio-cream:    #FFFBEE;
   --studrio-black:    #1A1200;
@@ -32,7 +32,7 @@
   /* NEXT button gradient */
   --next-grad-start:  #fffbee;
   --next-grad-end:    #ffdd66;
-  --next-radius:      0;
+  --next-radius:      999px;
 
   /* Kiosk timer: light track + Studrio yellow stroke */
   --timer-track-color:    #e0e0e0;
@@ -86,9 +86,11 @@
 
 
 /* ══════════════════════════════════════════════════════════════════════════
- * 3. KIOSK TIMER — CONTINUOUSLY SPINNING + GRAY COLORS
- *    Timer ring spins independently of stroke-dashoffset countdown.
- *    The SVG ring element rotates; the progress arc counts down.
+ * 3. KIOSK TIMER — STATIC RING + GRAY COLORS
+ *    Minor Fix: the ring previously spun continuously via timerRingSpin,
+ *    independent of the stroke-dashoffset countdown. Per spec the timer
+ *    should be static — only the progress arc's dashoffset animates as it
+ *    counts down (see .kiosk-timer-progress transition in style.css).
  * ══════════════════════════════════════════════════════════════════════════ */
 
 /* Override timer track and progress stroke to gray */
@@ -99,15 +101,10 @@
   stroke: var(--timer-stroke-color) !important;
 }
 
-/* The entire SVG (ring + arc) spins continuously */
+/* Fixed orientation (12 o'clock start) — no rotation animation. */
 .kiosk-timer-ring {
-  animation: timerRingSpin 4s linear infinite;
+  transform: rotate(-90deg);
   transform-origin: center center;
-}
-
-@keyframes timerRingSpin {
-  from { transform: rotate(-90deg); }   /* start at 12 o'clock */
-  to   { transform: rotate(270deg); }   /* full 360° rotation   */
 }
 
 /* Timer centered at top on Pages 4, 5; right-side on Pages 2, 3 */
@@ -132,9 +129,8 @@
   height: 5.2vw !important;
 }
 
-/* Page 3: top-right (keep existing right positioning) */
-.kiosk-timer[data-active-page="frame"],
-.kiosk-timer[data-active-page="shooting"] {
+/* Page 1 (frame): kept for legacy selector compatibility (no timer shown here) */
+.kiosk-timer[data-active-page="frame"] {
   top:   2.8vh !important;
   right: 3vw !important;
   left:  auto !important;
@@ -142,9 +138,69 @@
   height: 5.2vw !important;
 }
 
-/* Page 6: hide timer (spec says no separate countdown timer on print page) */
+/* Page 3 (Photo Taking): top-center of the right side panel
+   (.shooting-side-panel.shooting-side-right), not the page as a whole.
+   The panel is a fixed 12vw wide and pinned flush to the kiosk's right
+   edge, so #kiosk's own right edge and the panel's right edge are the
+   same edge. That means centering the 5.2vw-wide timer inside a 12vw
+   panel is just: right = (12vw - 5.2vw) / 2 = 3.4vw.
+   Minor Fix: the previous version centered via
+   "left: calc(100% - 6vw)" + "transform: translateX(-50%)", mixing a
+   %-based left with a vw-based offset in the same calc() — on this page
+   that combination was not resolving to the panel's actual center (the
+   timer ended up floating over the live-view frame instead of the right
+   panel). Switched to a single vw-only "right" offset — same unit as
+   every other number on this rule, no left/transform interaction to get
+   wrong — which is also how the Page 1 ("frame") rule above already
+   anchors correctly. transform is explicitly reset since the base
+   (non-!important) rule in style.css puts a translateX(-50%) on this
+   same data-active-page value for its left-based centering scheme. */
+.kiosk-timer[data-active-page="shooting"] {
+  top:        2.2vh !important;
+  right:      auto !important;
+  /* --timer-cx = the shutter button's measured centre (kiosk-timer.js). The
+     fallback is the standard panel's centre (panel is 12.6vw, flush right). */
+  left:       var(--timer-cx, calc(100% - 6.3vw)) !important;
+  bottom:     auto !important;
+  transform:  translateX(-50%) !important;
+  width:      12.6vw !important;
+  height:     10vh !important;
+  background: transparent !important;
+  border:     none !important;
+  box-shadow: none !important;
+}
+
+/* Page 6: the old 1-minute general timer is gone. The shared timer element is
+   reused ONLY for the 30-second QR-scan countdown, which printing.js starts
+   when the receipt appears (it stays [hidden] until then). Top-right corner,
+   numeral only (same look as Photo Taking / Photo Selection). */
 .kiosk-timer[data-active-page="printing"] {
-  display: none !important;
+  top:        2.8vh !important;
+  right:      3vw !important;
+  left:       auto !important;
+  bottom:     auto !important;
+  transform:  none !important;
+  width:      14vw !important;
+  height:     8vh !important;
+  background: transparent !important;
+  border:     none !important;
+  box-shadow: none !important;
+}
+/* style.css hides this page's timer with a plain display:none; :not([hidden])
+   lets it show only while printing.js has actually started the countdown. */
+.kiosk-timer[data-active-page="printing"]:not([hidden]) { display: block !important; }
+.kiosk-timer[data-active-page="printing"] .kiosk-timer-ring { display: none; }
+.kiosk-timer[data-active-page="printing"] .kiosk-timer-number { font-size: 6.5vh !important; }
+.kiosk-timer[data-active-page="printing"]::after {
+  content: "seconds left to scan";
+  position: absolute;
+  left: 0; right: 0; top: 100%;
+  margin-top: -0.6vh;
+  text-align: center;
+  font-size: 1.5vh;
+  font-weight: 500;
+  color: #1c1e21;
+  white-space: nowrap;
 }
 
 /* Timer number font refinement */
@@ -204,8 +260,8 @@
  * ══════════════════════════════════════════════════════════════════════════ */
 
 .btn-next-studrio {
-  background: #ffffff !important;
-  border: 1px solid #000000 !important;
+  background: var(--c-cream) !important;
+  border: none !important;
   border-radius: var(--next-radius) !important;
   color: var(--studrio-black) !important;
   font-weight: 800 !important;
@@ -216,8 +272,8 @@
 }
 
 .btn-next-studrio:not(:disabled) {
-  background: #ffe165 !important;
-  border: 1px solid #000000 !important;
+  background: var(--grad-blue) !important;
+  border: none !important;
 }
 
 .btn-next-studrio:hover:not(:disabled) {
@@ -225,8 +281,8 @@
 }
 
 .btn-next-studrio:disabled {
-  background: #ffffff !important;
-  border: 1px solid #000000 !important;
+  background: var(--c-cream) !important;
+  border: none !important;
   opacity: 1 !important;
   cursor: not-allowed !important;
 }
@@ -375,7 +431,7 @@
 #page-setup .zoom-buttons .btn {
   width: 100% !important;
   flex: none !important;
-  border-radius: 12px 0 12px 0 !important;
+  border-radius: 999px !important;
   font-size: 1.45vh !important;
   font-weight: 700 !important;
   padding: 1.2vh 0 !important;
@@ -655,20 +711,24 @@
   margin-top: 0 !important;
 }
 
-/* NEXT button on Page 4 */
-#btnNextFromSelection {
+/* NEXT button on Page 4 (Page 2 / Template Selection shares these rules so all
+   Next buttons look identical — it was missing font-weight 800, the overflow
+   clip and the Studrio class the others got) */
+#btnNextFromSelection,
+#btnNextFromTemplate {
   border-radius: var(--next-radius) !important;
-  background: #ffffff !important;
-  border: 1px solid #000000 !important;
+  background: var(--c-cream) !important;
+  border: none !important;
   color: var(--studrio-black) !important;
   font-weight: 800 !important;
   text-transform: uppercase !important;
   overflow: hidden !important;
   position: relative !important;
 }
-#btnNextFromSelection:not(:disabled) {
-  background: #ffe165 !important;
-  border: 1px solid #000000 !important;
+#btnNextFromSelection:not(:disabled),
+#btnNextFromTemplate:not(:disabled) {
+  background: var(--grad-blue) !important;
+  border: none !important;
 }
 
 /* Hide BACK button on Page 4 — none existed but guard it */
@@ -684,8 +744,8 @@
 /* NEXT button on Page 5 */
 #btnNextFromDesign {
   border-radius: var(--next-radius) !important;
-  background: #ffffff !important;
-  border: 1px solid #000000 !important;
+  background: var(--c-cream) !important;
+  border: none !important;
   color: var(--studrio-black) !important;
   font-weight: 800 !important;
   text-transform: uppercase !important;
@@ -693,8 +753,8 @@
   position: relative !important;
 }
 #btnNextFromDesign:not(:disabled) {
-  background: #ffe165 !important;
-  border: 1px solid #000000 !important;
+  background: var(--grad-blue) !important;
+  border: none !important;
 }
 
 /* Keep filter column hidden (admin-only feature) */
@@ -826,8 +886,8 @@
 /* DONE button: white/black until printing starts (handled by existing .ready class logic) */
 /* When .ready: 1px black border, #ffe165 background */
 .printing-done-btn.ready {
-  background: #ffe165 !important;
-  border: 1px solid #000000 !important;
+  background: var(--grad-blue) !important;
+  border: none !important;
   color: var(--studrio-black) !important;
   cursor: pointer !important;
   box-shadow: none !important;
@@ -942,16 +1002,16 @@
 #page-selection .nav-row .btn-primary,
 #page-design .nav-row .btn-primary {
   border-radius: var(--next-radius) !important;
-  background: #ffffff !important;
-  border: 1px solid #000000 !important;
+  background: var(--c-cream) !important;
+  border: none !important;
   color: var(--studrio-black) !important;
   font-weight: 800 !important;
   text-transform: uppercase !important;
 }
 #page-selection .nav-row .btn-primary:not(:disabled),
 #page-design .nav-row .btn-primary:not(:disabled) {
-  background: #ffe165 !important;
-  border: 1px solid #000000 !important;
+  background: var(--grad-blue) !important;
+  border: none !important;
 }
 
 /* Restore pointer events during transitions */
@@ -1085,15 +1145,15 @@
 #page-flipbook-shoot .shooting-side-left .sb-control-btn {
   width: 100% !important;
   padding: 1.1vh 1vw !important;
-  border-radius: 0 !important;
-  font-size: 1.35vh !important;
+  border-radius: 999px !important;
+  font-size: 1.8vh !important;
   font-weight: 600 !important;
   display: flex !important;
   align-items: center !important;
   justify-content: flex-start !important;
   gap: 0.7vw !important;
-  background: #ffffff !important;
-  border: 1.5px solid #000000 !important;
+  background: var(--c-cream) !important;
+  border: none !important;
   color: #000000 !important;
   transition: background 0.14s ease, border-color 0.14s ease !important;
   letter-spacing: 0.02em !important;
@@ -1112,15 +1172,15 @@
 
 #page-shooting .shooting-side-left .sb-control-btn:hover,
 #page-flipbook-shoot .shooting-side-left .sb-control-btn:hover {
-  background: #fff8dc !important;
-  border-color: #000000 !important;
+  background: #ebe2d9 !important;
+  border: none !important;
 }
 
 /* Active / selected state: black border, Studrio-yellow #ffe165 fill */
 #page-shooting .shooting-side-left .sb-control-btn.active,
 #page-flipbook-shoot .shooting-side-left .sb-control-btn.active {
-  background: #ffe165 !important;
-  border-color: #000000 !important;
+  background: var(--grad-yellow) !important;
+  border: none !important;
   color: #000000 !important;
 }
 #page-shooting .shooting-side-left .sb-control-btn.active img,
@@ -1138,9 +1198,9 @@
   align-items: center;
   gap: 0.4vw;
   padding: 0.55vh 0.7vw;
-  border-radius: 0;
-  background: #ffffff;
-  border: 1.5px solid #000000;
+  border-radius: 999px;
+  background: var(--c-cream);
+  border: none;
   font-size: 1.1vh;
   font-weight: 600;
   color: #000000;
@@ -1160,19 +1220,19 @@
 .filter-toggle-btn {
   width: 100% !important;
   padding: 0.9vh 0.8vw !important;
-  border-radius: 0 !important;
+  border-radius: 999px !important;
   font-size: 1.2vh !important;
   font-weight: 600 !important;
-  background: #ffffff !important;
-  border: 1.5px solid #000000 !important;
+  background: var(--c-cream) !important;
+  border: none !important;
   color: #000000 !important;
   cursor: pointer !important;
   text-align: center !important;
   transition: background 0.14s ease !important;
 }
 .filter-toggle-btn:not(:disabled):hover {
-  background: #ffe165 !important;
-  border-color: #000000 !important;
+  background: var(--grad-yellow) !important;
+  border: none !important;
   color: #000000 !important;
 }
 .filter-toggle-btn:disabled { opacity: 0.38 !important; cursor: not-allowed !important; }
@@ -1308,25 +1368,27 @@
 }
 
 /*
- * 4×6 templates: fixed-width portrait preview box, centered in the
- * available space between the two side panels. Overrides the default
- * flex:1 fill (used for other frame types) so the frame's WIDTH never
- * stretches — height is left at 100% of its normal Photo Taking row.
+ * 4×6 templates: portrait live view, centered between the two side panels.
  *
- * Minor Fix: this used to hardcode height:1080px (the full kiosk-canvas
- * height), which is taller than .shooting-fullscreen-layout's actual
- * available height (the row sits below the page's own top padding/timer
- * header, so it never actually gets the full 1080px). That mismatch —
- * combined with object-fit:cover on the fixed 812×1080 box below — is
- * what zoomed/cropped the live view for 4×6. Height now just follows the
- * row's real height (height:100%, same as the regular/2×6 preview frame
- * gets via flex:1 stretch), so 4×6 keeps its own narrower width but the
- * same, correct, non-cropped height as ordinary Photo Taking.
+ * Fix: this box used to be a hard-coded 755×1014.57 px. Plain px does not
+ * survive OS display scaling (at 125% the box became ~944×1268 device px,
+ * taller than the screen) and 755:1014.57 is not the aspect ratio of the 4×6
+ * canvas Photo Selection draws, so the live view cropped differently from the
+ * result. Now:
+ *   – aspect-ratio comes from --live-4x6-ratio, which app.js sets from the same
+ *     LAYOUT_CONFIGS["4x6"] canvas size strip.js composites (fallback 2 / 3);
+ *   – the height is 100% of the row and the width follows from the ratio, so it
+ *     always fits the screen and scales with the kiosk (itself locked to 16:9)
+ *     at any window size or display scaling, without stretching;
+ *   – min-width:0 lets the side panels shrink instead of overlapping it.
  */
 #shootingPreviewFrame[data-frame="4x6"] {
   flex: none;
-  width: 812px;
   height: 100%;
+  width: auto;
+  min-width: 0;
+  max-height: 100%;
+  aspect-ratio: var(--live-4x6-ratio, 2 / 3);
   margin: 0 auto;
   align-self: center;
 }
@@ -1354,6 +1416,43 @@
  * frame types keep the existing fixed-width side panels untouched.
  */
 #page-shooting .shooting-fullscreen-layout:has(#shootingPreviewFrame[data-frame="4x6"]) .shooting-side-panel {
+  flex: 1 1 auto;
+  width: auto;
+}
+
+/*
+ * VINTAGE FRAMES (2×6): own live-view size — 869.06 × 1039.34 px (LAYOUT_CONFIGS["vintage-2x6"].liveView),
+ * i.e. the same aspect ratio as a Vintage photo slot (730 × 873.03), so what the guest sees is what is printed.
+ *
+ * Responsive the same way as the 4×6 live view above: the px size is NOT used literally (plain px breaks under
+ * OS display scaling / window resizing). app.js publishes the ratio as --live-vintage-ratio; the box takes the
+ * full height of the row and its width follows from the ratio, so it always fits the (16:9-locked) kiosk and
+ * scales with it in fullscreen, windowed and resized/minimised windows. max-width keeps it inside the row,
+ * min-width:0 lets the side panels shrink instead of overlapping it.
+ */
+#shootingPreviewFrame[data-frame="vintage-2x6"],
+#shootingPreviewFrame[data-frame="frameless-strip"] {   /* Frameless Strip shares the Vintage live view */
+  flex: none;
+  height: 100%;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: var(--live-vintage-ratio, 869.06 / 1039.34);
+  margin: 0 auto;
+  align-self: center;
+}
+#shootingPreviewFrame[data-frame="vintage-2x6"] #shootingVideo,
+#shootingPreviewFrame[data-frame="vintage-2x6"] #shootingImg,
+#shootingPreviewFrame[data-frame="frameless-strip"] #shootingVideo,
+#shootingPreviewFrame[data-frame="frameless-strip"] #shootingImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* Side panels take the leftover width so the row tiles edge to edge (same as 4×6). */
+#page-shooting .shooting-fullscreen-layout:has(#shootingPreviewFrame[data-frame="vintage-2x6"]) .shooting-side-panel,
+#page-shooting .shooting-fullscreen-layout:has(#shootingPreviewFrame[data-frame="frameless-strip"]) .shooting-side-panel {
   flex: 1 1 auto;
   width: auto;
 }
@@ -1491,13 +1590,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0.8vh 2.0vw;
-  border-radius: 0;
-  border: 1px solid #000000;
+  padding: 0.9vh 2.6vw;
+  border-radius: 999px;
+  border: 1px solid var(--border);
   background: #ffffff;
   color: #000000;
-  font-size: 1.45vh;
-  font-weight: 600;
+  font-size: 2vh;
+  font-weight: 700;
   font-family: var(--font-ui, sans-serif);
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -1506,12 +1605,13 @@
   white-space: nowrap;
 }
 .template-cat-tab:hover {
-  background: #fffbee;
-  border-color: #000000;
+  background: var(--c-cream);
+  border-color: var(--border);
 }
 .template-cat-tab.active {
-  background: #ffe165;
-  border-color: #000000;
+  background: var(--grad-yellow);
+  border-color: transparent;
+  box-shadow: var(--glow-yellow);
   color: #000000;
 }
 
@@ -1626,7 +1726,8 @@
   min-height: 0;
   object-fit: contain;
   display: block;
-  border: 1px solid #000000;
+  border: none;
+  box-shadow: 0 0.3vh 1.4vh rgba(0, 0, 0, 0.12);
   border-radius: 0;
   background: transparent;
   transform-origin: center center;
@@ -1951,10 +2052,9 @@
 .selection-counter-card.complete {
   background: #ffe165 !important;
 }
-/* animations.css sets border-color to amber with !important — force black,
-   in both the default and complete states, per spec. */
+/* animations.css sets border-color to amber with !important — no outline now. */
 .selection-counter-card {
-  border-color: #000000 !important;
+  border-color: transparent !important;
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -1988,4 +2088,1787 @@
   overflow-x: auto    !important;   /* horizontal scroll unchanged */
   align-self: stretch !important;   /* fill the wrap's content area */
   touch-action: pan-x !important;   /* preserve swipe (already set above, repeated for specificity) */
+}
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * PHOTO TAKING GUIDE OVERLAY
+ *
+ * Full-screen instructional overlay shown once after Next from Template
+ * Selection, before shootingModule.startSession() runs. Shows three
+ * animated steps (timer → camera controls → shutter), then cross-fades
+ * into the shooting page content.
+ *
+ * Structure (injected by animations-redesign.js _runShootingGuide):
+ *   #shootingGuideOverlay                   — full-page backdrop
+ *     .sg-step[data-step="N"]               — one step at a time (N=1..3)
+ *       .sg-visual                          — animated visual demo
+ *       .sg-label                           — short caption
+ *     .sg-dots                              — step indicator dots
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+#shootingGuideOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  /* ~50 % transparent black so the live view shows through the guide (was solid #000). The extra
+     2px bleed below still covers any sub-pixel rounding at the kiosk edge. */
+  background: rgba(0, 0, 0, 0.5);
+  bottom: -2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3vh;
+  pointer-events: none;   /* let JS toggle to 'all' while visible */
+  opacity: 0;
+  /* Minor Fix: longer duration + gentle ease-out (vs. the previous 0.38s
+     linear-ish ease) so the backdrop eases in smoothly rather than
+     snapping/abruptly appearing. */
+  transition: opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+/* Guide text uses the site UI font (Clash Grotesk) throughout — it overrides
+   --font-number (Hibana) here so the guide's numerals stay plain and quick to read. */
+#shootingGuideOverlay,
+#shootingGuideOverlay * {
+  font-family: var(--font-ui) !important;
+}
+#shootingGuideOverlay.sg-visible {
+  opacity: 1;
+  pointer-events: all;
+}
+#shootingGuideOverlay.sg-hiding {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ── Step card ─────────────────────────────────────────────────────────── */
+.sg-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2.2vh;
+  opacity: 0;
+  transform: translateY(14px);
+  transition: opacity 0.32s ease-in-out, transform 0.32s ease-in-out;
+}
+.sg-step.sg-step-in {
+  opacity: 1;
+  transform: translateY(0);
+}
+.sg-step.sg-step-out {
+  opacity: 0;
+  transform: translateY(-14px);
+  transition: opacity 0.22s ease-in-out, transform 0.22s ease-in-out;
+}
+
+/* ── Label ─────────────────────────────────────────────────────────────── */
+.sg-label {
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 2.4vh;
+  font-weight: 700;
+  color: #ffffff;
+  text-align: center;
+  letter-spacing: 0.01em;
+  max-width: 36vw;
+  line-height: 1.35;
+}
+.sg-sublabel {
+  font-size: 1.7vh;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.70);
+  text-align: center;
+  margin-top: -1.4vh;
+  max-width: 34vw;
+  line-height: 1.4;
+}
+
+/* ── Step indicator dots ───────────────────────────────────────────────── */
+.sg-dots {
+  display: flex;
+  gap: 0.9vw;
+  align-items: center;
+}
+.sg-dot {
+  width: 0.7vw;
+  height: 0.7vw;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.30);
+  transition: background 0.22s ease, transform 0.22s ease;
+}
+.sg-dot.sg-dot-active {
+  background: #F0C231;
+  transform: scale(1.25);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * STEP 1 VISUAL — Timer animation
+ * A circular countdown ring that sweeps from full to empty.
+ * ══════════════════════════════════════════════════════════════════════════ */
+.sg-visual-timer {
+  width: 14vw;
+  height: 14vw;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.sg-timer-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.sg-timer-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 5;
+}
+.sg-timer-progress {
+  fill: none;
+  stroke: #F0C231;
+  stroke-width: 5;
+  stroke-linecap: round;
+  /* circumference of r=42 circle ≈ 263.9 — starts full, animates to 0 */
+  stroke-dasharray: 263.9;
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 0.1s linear;
+}
+.sg-timer-number {
+  font-family: var(--font-number, var(--font-ui, system-ui));
+  font-size: 3.8vh;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1;
+  z-index: 1;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * STEP 2 VISUAL — Camera controls highlight demo
+ * Cloned mini versions of the Wide / Zoom / Mirror buttons that
+ * light up in sequence to show they're interactive.
+ * ══════════════════════════════════════════════════════════════════════════ */
+.sg-visual-controls {
+  display: flex;
+  gap: 1.2vw;
+  align-items: center;
+  justify-content: center;
+}
+.sg-ctrl-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6vh;
+  /* Minor Fix: widened from 6.5vw so "Mirror / Invert" (the longest label)
+     fits on one line instead of wrapping. */
+  width: 8.4vw;
+  height: 7vh;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.10);
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.65);
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 1.3vh;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 0 0.4vw;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.15s ease;
+}
+.sg-ctrl-btn span {
+  white-space: nowrap;
+}
+.sg-ctrl-btn svg {
+  width: 2.4vh;
+  height: 2.4vh;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+/* Minor Fix: Step 2 now uses the real Camera Mode icon PNGs (dark-on-light
+   in their native use on the shooting page) instead of inline SVGs — invert
+   them to white so they read clearly against this overlay's dark backdrop. */
+.sg-ctrl-btn img {
+  width: 2.4vh;
+  height: 2.4vh;
+  object-fit: contain;
+  flex-shrink: 0;
+  opacity: 0.8;
+  filter: brightness(0) invert(1);
+}
+/* Lit-up state (toggled by JS) */
+.sg-ctrl-btn.sg-ctrl-active {
+  background: #F0C231;
+  border-color: #F0C231;
+  color: #1a1200;
+  transform: scale(1.06);
+}
+.sg-ctrl-btn.sg-ctrl-active svg {
+  opacity: 1;
+}
+.sg-ctrl-btn.sg-ctrl-active img {
+  opacity: 1;
+  /* Back to native dark color once lit — same look as the real button's
+     icon sitting on its own yellow active state. */
+  filter: none;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * STEP 3 VISUAL — Shutter button pulse demo
+ * ══════════════════════════════════════════════════════════════════════════ */
+.sg-visual-shutter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 12vw;
+  height: 12vw;
+  flex-shrink: 0;
+}
+.sg-shutter-ripple {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(240, 194, 49, 0.55);
+  animation: sgShutterRipple 1.4s ease-out infinite;
+  opacity: 0;
+}
+.sg-shutter-ripple:nth-child(2) { animation-delay: 0.48s; }
+.sg-shutter-ripple:nth-child(3) { animation-delay: 0.96s; }
+
+@keyframes sgShutterRipple {
+  0%   { transform: scale(0.85); opacity: 0.85; }
+  100% { transform: scale(1.45); opacity: 0;    }
+}
+
+.sg-shutter-body {
+  width: 8vw;
+  height: 8vw;
+  border-radius: 50%;
+  background: #ffffff;
+  border: none;
+  box-shadow: 0 0 0 0.25vh #ececec, 0 0.6vh 2vh rgba(0, 0, 0, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  animation: sgShutterPulse 1.4s ease-in-out infinite;
+  position: relative;
+  z-index: 1;
+}
+.sg-shutter-inner {
+  width: 72%;
+  height: 72%;
+  border-radius: 50%;
+  background: #ffe165;
+  border: none;
+}
+@keyframes sgShutterPulse {
+  0%, 100% { transform: scale(1);    box-shadow: 0 0 0 0 rgba(240,194,49,0); }
+  50%       { transform: scale(1.06); box-shadow: 0 0 0 0.8vw rgba(240,194,49,0); }
+}
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * CAMERA CHECK — SHUTTER TEST
+ * Reuses .cc-sync-* (panel, dot, message, button) and the guest
+ * .countdown-overlay / .interval-preview / .captured-flash classes; only the
+ * countdown number (styled by id elsewhere) and panel spacing are new.
+ * ══════════════════════════════════════════════════════════════════════════ */
+#ccCountdownNumber {
+  font-size: 22vh;
+  font-weight: 900;
+  color: #ffffff;
+  line-height: 1;
+  text-shadow: 0 0 60px rgba(0,0,0,0.9), 0 4px 24px rgba(0,0,0,0.7);
+  letter-spacing: -0.04em;
+  font-family: var(--font-number, sans-serif);
+  user-select: none;
+}
+.cc-test-panel {
+  padding-top: 0;
+}
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * REDESIGN v2 — Photo Taking layout, sub-titles, live-view edge
+ * Brand colours / gradients / radius live in style.css :root (--c-*, --grad-*).
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+/* Sub-titles are removed on every page except Print & QR (HTML untouched). */
+.sb-page-subtitle,
+.page-header-subtitle { display: none !important; }
+#printingStatusSubtitle { display: block !important; }
+
+/* Live view: thin gray edge (corner radius comes from --live-radius). */
+.shooting-preview-frame { box-shadow: 0 0 0 0.25vh #cfd3d8; }
+
+/* ── PHOTO TAKING (#page-shooting) ───────────────────────────────────────── */
+/* Equal 12.6vw side panels, no card chrome. */
+#page-shooting .shooting-side-left  { width: 12.6vw !important; padding: 2vh 0.6vw !important; }
+#page-shooting .shooting-side-right { width: 12.6vw !important; padding: 2vh 1.5vw 3vh !important; }
+
+/* Photos Taken: light label over one bold counter. */
+#page-shooting .shooting-side-left .photos-taken-label {
+  font-size: 2vh;
+  font-weight: 300;
+  letter-spacing: 0;
+  color: var(--text);
+}
+#page-shooting .shooting-side-left .photos-taken-count {
+  font-size: 6vh;
+  white-space: nowrap;
+}
+#page-shooting .shooting-side-left .photos-taken-slash,
+#page-shooting .shooting-side-left .photos-taken-total {
+  font-size: inherit;
+  font-weight: inherit;
+  margin: 0;
+}
+
+/* Camera Mode label is not needed once the buttons live in the live view. */
+#page-shooting.cam-modes-in-view .shooting-cam-mode-label { display: none !important; }
+
+/* Camera Mode buttons — inside the live view, vertically centred on the right. */
+#shootingPreviewFrame .cam-mode-stack {
+  position: absolute;
+  top: 50%;
+  right: 2.1vw;
+  transform: translateY(-50%);
+  z-index: 2;                       /* above the captured-photo preview (z 2, earlier in the DOM) so the buttons stay
+                                       visible between shots; still under the Get Ready heads-up (z 3) */
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1.4vh;
+}
+#shootingPreviewFrame .cam-mode-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+#shootingPreviewFrame .cam-mode-label {
+  position: absolute;
+  right: calc(100% + 1.1vw);
+  top: 50%;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  font-size: 3vh;
+  font-weight: 400;
+  color: #ffffff;
+  text-shadow: 0 0.2vh 1.2vh rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s ease;   /* fade in + fade out */
+}
+#shootingPreviewFrame .cam-mode-label.show { opacity: 1; }
+
+#page-shooting .cam-mode-stack .sb-control-btn {
+  width: 7vh !important;
+  height: 7vh !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 50% !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background: #e2e2e2 !important;
+  box-shadow: none !important;
+  transition: background 0.15s ease, transform 0.1s ease !important;
+}
+#page-shooting .cam-mode-stack .sb-control-btn.active { background: #ffe680 !important; }
+#page-shooting .cam-mode-stack .sb-control-btn:active { transform: scale(0.94); }
+#page-shooting .cam-mode-stack .sb-control-btn img {
+  width: 3.6vh !important;
+  height: 3.6vh !important;
+  object-fit: contain;
+}
+/* Text stays in the DOM for screen readers; the floating label replaces it visually. */
+#page-shooting .cam-mode-stack .sb-control-btn span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* DONE: label left, arrow right; cream when disabled, blue gradient when ready. */
+#page-shooting .shooting-side-right .shooting-done-btn.sb-btn-next {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  /* = the standard panel's inner width (12.6vw − 2 × 1.5vw padding). On 4×6 the
+     panel is much wider; the cap stops DONE stretching across it. */
+  max-width: 9.6vw;
+  flex: 0 0 auto;
+  align-self: center;
+  height: 4.8vh;
+  min-height: 0;
+  padding: 0 1.3vw !important;
+  font-size: 2.2vh !important;
+}
+#page-shooting .shooting-done-btn .done-arrow {
+  width: 2.8vh;
+  height: auto;
+  flex-shrink: 0;
+}
+
+/* DONE inside the NEXT-style corner (index.html): no size / padding / font overrides at all, so it
+   takes exactly the same size, position and type as the NEXT buttons on the other pages (those get
+   their size from the shared .sb-btn-next / .sb-next-corner rules). Only the NEXT-button shape
+   rules that are written per-id (#btnNextFromTemplate / #btnNextFromSelection) are mirrored, plus
+   the label-left / arrow-right content layout. The old rule above still applies if a page ever
+   keeps DONE inside the right side panel (e.g. inside.html). */
+#page-shooting > .sb-next-corner .shooting-done-btn.sb-btn-next {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8vw;
+  border-radius: var(--next-radius) !important;
+  font-weight: 800 !important;
+  text-transform: uppercase !important;
+  overflow: hidden !important;
+  position: relative !important;
+}
+
+/* Session timer on Photo Taking: just the numeral (no ring / box). */
+.kiosk-timer[data-active-page="shooting"] .kiosk-timer-ring { display: none; }
+.kiosk-timer[data-active-page="shooting"] .kiosk-timer-number { font-size: 6.5vh !important; }
+
+/* "NEXT PHOTO IN 3" pill after each capture — readable size, no dark box. */
+#page-shooting .interval-countdown-bottom {
+  bottom: 3vh;
+  padding: 1.2vh 2.2vw;
+  font-size: 2.4vh;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--grad-yellow);
+  box-shadow: var(--glow-yellow);
+}
+#page-shooting .interval-countdown-bottom .interval-number { font-size: 3.8vh; }
+
+@media (prefers-reduced-motion: reduce) {
+  #shootingPreviewFrame .cam-mode-label { transition: none; }
+}
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * UI REFINEMENTS (Template Selection · Photo Taking · Photo Selection · General)
+ *
+ * Appended last so it wins over earlier rules. !important is used only where
+ * the rule it overrides is itself !important (animations.css / above).
+ * Stroke widths are vh-based like the rest of the kiosk: 0.6vh ≈ 6.5px at
+ * 1080p (inside the requested 5–10px range).
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --ui-stroke-w:        0.6vh;
+  --ui-yellow:          #FFE465;
+  --ui-yellow-stroke:   #FFF6CF;
+  --ui-blue:            #73C5FF;
+  --ui-blue-stroke:     #CDEAFF;
+}
+
+
+/* ── GENERAL: page titles → Clash Grotesk Semibold ──────────────────────── */
+.sb-page-title,
+.page-header-title,
+.shooting-title-text,
+.cc-title {
+  font-family: 'Clash Grotesk', var(--font-ui, sans-serif) !important;
+  font-weight: 600 !important;
+}
+
+
+/* ── GENERAL: NEXT buttons — #FFE465 fill, #FFF6CF thick stroke, no glow ─── */
+/* #kiosk prefix: must outrank #btnNextFromSelection / #btnNextFromDesign, which
+   still forced the old blue gradient and border:none with !important. */
+#kiosk button.sb-btn-next,
+#kiosk button.sb-btn-next:disabled {
+  border-style: solid !important;
+  border-width: var(--ui-stroke-w) !important;
+  box-shadow: none !important;
+}
+#kiosk button.sb-btn-next:not(:disabled) {
+  background: var(--ui-yellow) !important;
+  border-color: var(--ui-yellow-stroke) !important;
+  color: #1a1200 !important;
+}
+#kiosk button.sb-btn-next:not(:disabled):hover {
+  filter: none;
+  background: #ffdc42 !important;
+}
+#kiosk button.sb-btn-next:disabled {
+  border-color: transparent !important;   /* keeps the same outer size as the enabled state */
+}
+/* Keep the white→yellow fill sweep readable on the new yellow button */
+.btn-next-studrio .btn-next-fill {
+  background: linear-gradient(90deg, #ffffff 0%, var(--ui-yellow) 100%);
+}
+
+
+/* ── GENERAL: smooth hover + pressed animations for every button ─────────── */
+button,
+.btn {
+  transition:
+    transform        0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    filter           0.18s ease,
+    box-shadow       0.18s ease,
+    background-color 0.15s ease,
+    border-color     0.15s ease,
+    color            0.15s ease,
+    opacity          0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) {
+  button:not(:disabled):not(.template-card):hover,
+  .btn:not(:disabled):hover {
+    transform: translateY(-0.3vh);
+    filter: brightness(1.04);
+  }
+}
+button:not(:disabled):not(.template-card):active,
+.btn:not(:disabled):active,
+#kiosk button.sb-btn-next:not(:disabled):active {
+  transform: translateY(0) scale(1.05);
+  filter: brightness(0.98);
+  transition-duration: 0.12s;
+}
+/* Buttons that set their own :active transform get the same subtle enlarge */
+.shooting-shutter-btn:not(:disabled):active,
+#page-shooting .cam-mode-stack .sb-control-btn:active { transform: scale(1.05) !important; }
+@media (prefers-reduced-motion: reduce) {
+  button, .btn { transition: none !important; }
+  button:not(:disabled):hover, .btn:not(:disabled):hover { transform: none; }
+}
+
+
+/* ── TEMPLATE SELECTION: category buttons ───────────────────────────────── */
+/* Unselected: white, 1px gray border (original look). Selected: #73C5FF, no border. */
+.template-cat-tab {
+  font-family: 'Clash Grotesk', var(--font-ui, sans-serif) !important;
+  font-weight: 500 !important;
+  background: #ffffff !important;
+  border: 1px solid var(--border) !important;
+  color: #000000 !important;
+  box-shadow: none !important;
+  padding: 0.9vh 2.6vw !important;
+}
+.template-cat-tab:hover { background: #ffffff !important; border-color: var(--border) !important; }
+.template-cat-tab.active,
+.template-cat-tab.active:hover {
+  background: var(--ui-blue) !important;
+  border: 1px solid var(--ui-blue) !important;
+  box-shadow: none !important;
+}
+
+/* Template cards: softer shadow + gentler selection glow / ring */
+.template-card-thumb { box-shadow: 0 0.2vh 0.8vh rgba(0, 0, 0, 0.07); }
+@keyframes template-card-glow {
+  0%, 100% {
+    box-shadow:
+      0 0 0 1px rgba(255, 225, 101, 0.55),
+      0 0 8px 2px rgba(255, 225, 101, 0.16);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px rgba(255, 225, 101, 0.75),
+      0 0 14px 4px rgba(255, 225, 101, 0.26);
+  }
+}
+
+
+/* ── PHOTO TAKING ────────────────────────────────────────────────────────── */
+
+/* Remove the bottom gap under the live view / side panels */
+#page-shooting,
+#page-flipbook-shoot {
+  padding-bottom: 0 !important;
+}
+
+/* Camera-mode buttons: translucent */
+#page-shooting .cam-mode-stack .sb-control-btn {
+  background: rgba(255, 255, 255, 0.35) !important;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+#page-shooting .cam-mode-stack .sb-control-btn:hover { background: rgba(255, 255, 255, 0.5) !important; }
+#page-shooting .cam-mode-stack .sb-control-btn.active { background: rgba(255, 230, 128, 0.7) !important; }
+
+/* "Next photo in 3" pill: smaller, translucent dark gray, no border */
+#page-shooting .interval-countdown-bottom {
+  background: rgba(45, 45, 45, 0.55) !important;
+  border: none !important;
+  box-shadow: none !important;
+  color: #ffffff !important;
+  padding: 0.7vh 1.4vw !important;
+  font-size: 1.7vh !important;
+  font-weight: 600 !important;
+  gap: 0.5vw !important;
+}
+#page-shooting .interval-countdown-bottom .interval-number { font-size: 2.4vh !important; }
+
+/* ── Photo Taking guide ── */
+.sg-title {
+  position: absolute;
+  top: 6vh;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 4.4vh;
+  font-weight: 600 !important;
+  letter-spacing: 0.01em;
+  color: #ffffff;
+}
+/* Step 1 — numeral only, like the live timer */
+.sg-visual-timer { width: auto; height: auto; min-width: 14vw; }
+.sg-timer-number { font-size: 14vh; font-weight: 800; }
+/* Step 2 — round icon buttons stacked, label to the left (as in the live view) */
+.sg-visual-controls { flex-direction: column; gap: 1.6vh; }
+.sg-ctrl-row { display: flex; align-items: center; justify-content: center; gap: 1.2vw; }
+.sg-ctrl-row-label {
+  width: 8vw;
+  text-align: right;
+  font-size: 3vh;
+  font-weight: 400;
+  color: #ffffff;
+}
+.sg-ctrl-btn {
+  width: 7vh;
+  height: 7vh;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.28);
+}
+.sg-ctrl-btn img { width: 3.6vh; height: 3.6vh; opacity: 1; }
+.sg-ctrl-btn.sg-ctrl-active { background: rgba(255, 230, 128, 0.9); border: none; color: #1a1200; }
+/* Step 4 — Done button */
+.sg-visual-done {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 16vw;
+  height: 6.4vh;
+  padding: 0 1.6vw;
+  border-radius: 999px;
+  background: var(--ui-yellow);
+  border: var(--ui-stroke-w) solid var(--ui-yellow-stroke);
+  color: #1a1200;
+  font-size: 2.4vh;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  animation: sgShutterPulse 1.4s ease-in-out infinite;
+}
+.sg-done-arrow { width: 3vh; height: auto; flex-shrink: 0; }
+
+
+/* ── PHOTO SELECTION ─────────────────────────────────────────────────────── */
+
+/* Timer: same look as Photo Taking (numeral only, no ring/box); position untouched */
+.kiosk-timer[data-active-page="selection"] {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+.kiosk-timer[data-active-page="selection"] .kiosk-timer-ring { display: none; }
+.kiosk-timer[data-active-page="selection"] .kiosk-timer-number { font-size: 6.5vh !important; }
+
+/* "4/4 Selected Photos" indicator */
+.selection-counter-header,
+.selection-counter-header.complete {
+  background: var(--ui-yellow);
+  border: var(--ui-stroke-w) solid var(--ui-yellow-stroke);
+}
+
+/* Convert to Keychain popup */
+#convertKeychainModal .modal-box { gap: 1.2vh; }
+#convertKeychainModal .convert-keychain-title { margin: 0 0 -0.6vh !important; }
+#convertKeychainModal .modal-message { margin: 0 !important; }
+#convertKeychainModal .modal-box {
+  transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.28s ease;
+}
+/* Press animation (class toggled by _initKeychainPressAnimation) */
+/* The popup's own entrance animation uses fill-mode "both" and would pin the box at
+   scale(1); replace it with an exit animation while closing. */
+#convertKeychainModal.show.kc-closing .modal-box { animation: kcBoxOut 0.28s ease forwards; }
+@keyframes kcBoxOut { to { transform: scale(0.94); opacity: 0; } }
+#convertKeychainModal .modal-actions .btn.kc-pressed {
+  animation: kcPress 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+@keyframes kcPress {
+  0%   { transform: scale(1); }
+  45%  { transform: scale(1.1); }
+  100% { transform: scale(1.04); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #convertKeychainModal .modal-actions .btn.kc-pressed { animation: none; }
+  #convertKeychainModal .modal-box { transition: none; }
+}
+
+
+/* ── GENERAL: no glow on any button ──────────────────────────────────────── */
+.btn,
+.btn:hover,
+.btn-primary,
+.btn-primary:not(:disabled),
+.btn-primary:not(:disabled):hover,
+.btn-outline,
+.btn-outline:hover,
+.btn-toggle,
+.btn-toggle.active,
+.btn-square,
+.btn-secondary,
+.lock-submit-btn,
+.home-start-btn,
+.template-cat-tab,
+.template-cat-tab.active,
+.template-carousel-arrow,
+.printing-done-btn,
+.printing-done-btn.ready {
+  box-shadow: none !important;
+}
+
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * PRINT & QR — printer layout (reference 1920×1080)
+ * Active only while #page-printing has .printer-ui (set by printing.js for
+ * every product except Flipbook, which keeps its legacy layout).
+ *   header        : icon + "Print & QR" centred at the top
+ *   printer pill  : x 582–1338, y 106–183 (wide pill with a dark slot)
+ *   strip         : 2×6 final box x 838–1082, y 204–936, emerges from the slot
+ *   receipt       : x 1370–1676, y 202–878, revealed after printing
+ *   status line   : bottom centre
+ * Elements are injected by printing.js; HTML is unchanged.
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+/* Title block sits exactly where Photo Selection's does: the header box starts
+   at the page padding (2.8vh / 2.2vw) and uses the shared header height/padding.
+   Icon and title sizes come from the shared .sb-page-icon / .sb-page-title
+   rules (no print-specific sizes any more). */
+#page-printing.printer-ui .sb-page-header-printing {
+  position: absolute;
+  top: 2.8vh; left: 2.2vw; right: 2.2vw;
+  height: var(--sb-header-h);
+  padding: 1.2vh 3vw 0 3vw !important;
+  justify-content: flex-start;
+  z-index: 4;
+}
+#page-printing.printer-ui .sb-page-title-group { justify-content: flex-start; }
+
+/* Legacy columns not used in this layout */
+#page-printing.printer-ui .printing-video-col,
+#page-printing.printer-ui .printing-flipbook-preview-col,
+#page-printing.printer-ui .printing-props-note { display: none !important; }
+#page-printing.printer-ui .printing-main-layout {
+  position: absolute;
+  inset: 0;
+  display: block;
+  padding: 0;
+  pointer-events: none;
+}
+
+/* Printer */
+.printer-pill {
+  position: absolute;
+  left: 50%;
+  top: 9.8vh;
+  width: 39.4vw;
+  height: 7.1vh;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: #87CBFF;
+  border: 0.55vh solid #CDEAFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+}
+.printer-slot {
+  width: 92.6%;
+  height: 1.35vh;
+  border-radius: 999px;
+  background: #3A7FB6;
+  border: 0.25vh solid #1F5F91;
+  box-sizing: border-box;
+}
+
+/* Clipping window: everything above the slot line is hidden, so the strip
+   appears to come out of the printer. Sits above the pill (strip overlaps it). */
+.printer-strip-window {
+  position: absolute;
+  left: 0; right: 0;
+  top: 13.35vh;            /* slot centre line */
+  bottom: 0;
+  overflow: hidden;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  z-index: 3;
+  pointer-events: none;
+}
+.printer-strip-frame {
+  position: relative;
+  flex: none;
+  margin-top: 5.55vh;      /* final top = 18.9vh (y 204) */
+  height: 67.8vh;          /* final bottom = 86.7vh (y 936) */
+  aspect-ratio: 1 / 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform, filter, opacity;
+}
+.printer-strip-frame[data-frame="2x6"],
+.printer-strip-frame[data-frame="vintage-2x6"],
+.printer-strip-frame[data-frame="frameless-strip"],
+.printer-strip-frame[data-frame="long-duo"],
+.printer-strip-frame[data-frame="long-mini"] { aspect-ratio: 1 / 3; }
+.printer-strip-frame[data-frame="4x6"]       { aspect-ratio: 4 / 6; }
+.printer-strip-frame[data-frame="film-duo"]  { height: auto; width: 40vw; aspect-ratio: 3 / 1; }
+.printer-strip-frame[data-frame="wide-mini"] { height: auto; width: 40vw; aspect-ratio: 4 / 3; }
+.printer-strip-frame[data-frame="postcard-landscape"] { height: auto; width: 40vw; aspect-ratio: 3 / 2; }
+.printer-strip-frame .printing-media-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Status line (moved to the bottom centre by printing.js) */
+#page-printing.printer-ui #printingStatusSubtitle {
+  position: absolute;
+  left: 0; right: 0;
+  bottom: 3.3vh;
+  text-align: center;
+  font-family: 'Clash Grotesk', var(--font-ui, sans-serif) !important;
+  font-size: 3.3vh !important;
+  font-weight: 300 !important;
+  color: #1c1e21 !important;
+  line-height: 1.2;
+  z-index: 4;
+}
+#page-printing.printer-ui #printingStatusSubtitle.status-swap { animation: printStatusSwap 0.5s ease both; }
+@keyframes printStatusSwap {
+  from { opacity: 0; transform: translateY(0.8vh); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Receipt (= the existing QR column, restyled; contents injected by printing.js) */
+#page-printing.printer-ui .printing-qr-col {
+  position: absolute !important;
+  left: 71.35vw;
+  top: 18.7vh;
+  width: 15.95vw;
+  height: auto !important;
+  flex: none !important;
+  box-sizing: border-box;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 0 !important;
+  padding: 2.3vh 0.8vw 1.6vh !important;
+  background: #ffffff !important;
+  border: 1px solid #cfd3d8 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  z-index: 3;
+  pointer-events: none;
+  /* hidden until printing finishes. Hiding is INSTANT (no transition on this base state): with a
+     transition here the previous session's receipt stayed on screen while it "retracted" as the
+     page re-initialised, and flashed before the new one. Only the reveal is animated. */
+  opacity: 0;
+  visibility: hidden;
+  clip-path: inset(0 0 100% 0);
+  transition: none;
+}
+#page-printing.printer-ui.printer-done .printing-qr-col {
+  opacity: 1;
+  visibility: visible;
+  clip-path: inset(0 0 0 0);
+  /* revealed top→bottom like a printed receipt */
+  transition: clip-path 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.25s,
+              opacity 0.3s ease 0.25s,
+              visibility 0s linear 0.25s;
+}
+#page-printing.printer-ui .printing-qr-col > .preview-panel-label,
+#page-printing.printer-ui .printing-qr-col > .qr-caption,
+#page-printing.printer-ui .printing-qr-col > .qr-uploading,
+#page-printing.printer-ui .printing-qr-col > .qr-countdown { display: none !important; }
+
+#page-printing.printer-ui .rc-top,
+#page-printing.printer-ui .rc-bottom {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  font-family: 'Clash Grotesk', var(--font-ui, sans-serif);
+  color: #111;
+}
+.rc-logo   { height: 3.2vh; width: auto; }
+.rc-thanks { margin-top: 4.9vh; font-size: 4.3vh; font-weight: 700; line-height: 1.02; letter-spacing: -0.01em; }
+.rc-date   { margin-top: 6vh; font-size: 1.4vh; font-weight: 300; letter-spacing: 0.03em; min-height: 1.7vh; }
+.rc-stars  { margin-top: 0.4vh; width: 100%; overflow: hidden; white-space: nowrap; text-align: center; font-size: 1.35vh; line-height: 1; letter-spacing: 0; }
+.rc-gallery-title { margin-top: 0.8vh; font-size: 2.35vh; font-weight: 700; letter-spacing: -0.01em; line-height: 1.1; }
+.rc-gallery-sub   { margin-top: 0.2vh; font-size: 1.45vh; font-weight: 400; }
+#page-printing.printer-ui .qr-wrap {
+  width: auto !important;
+  margin-top: 0.8vh;
+  padding: 0.5vh !important;
+  background: #fff !important;
+  border: 1px solid #b9bdc2 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+#page-printing.printer-ui #qrCodeCanvas img,
+#page-printing.printer-ui #qrCodeCanvas canvas {
+  width: 14.6vh !important;
+  height: 14.6vh !important;
+  max-width: none !important;
+}
+#page-printing.printer-ui .rc-bottom .rc-stars { margin-top: 2.2vh; }
+.rc-barcode { margin-top: 1vh; width: 12.5vw; height: 6vh; }
+.rc-barcode svg { display: block; width: 100%; height: 100%; }
+.rc-brand   { margin-top: 0.5vh; font-size: 1.3vh; font-weight: 400; letter-spacing: 0.02em; }
+
+@media (prefers-reduced-motion: reduce) {
+  #page-printing.printer-ui .printing-qr-col,
+  #page-printing.printer-ui.printer-done .printing-qr-col { transition: none; }
+  #page-printing.printer-ui #printingStatusSubtitle.status-swap { animation: none; }
+}
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * LAYOUT & PRINT-ANIMATION FIXES (appended last so they win over earlier rules)
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+/* ── GENERAL: identical page-title icon box + title size on every page ───────
+   Icons are different PNG shapes; a fixed square box with object-fit:contain
+   keeps them all the same size. Title size is stated once here. Position is
+   handled by _alignPageHeader() in app.js (and the Print & QR rule above). */
+.sb-page-icon {
+  width: 5.2vh;
+  height: 5.2vh;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.sb-page-title {
+  font-size: 3.4vh;
+  line-height: 1.15;
+}
+
+
+/* ── PRINT & QR: photos blur, the template stays sharp on top ────────────────
+   printing.js builds the strip as two layers (photos canvas + template-overlay
+   canvas, same as Photo Selection) and publishes the animation state as CSS
+   variables on #printerStripFrame. Only the PHOTO layer (.layout-canvas — the
+   overlay canvas deliberately lacks that class) is blurred / faded, so the
+   frame design is fully visible above the blurred photos while it prints. */
+.printer-strip-frame .layout-canvas {
+  filter:  blur(var(--print-blur, 0px));
+  opacity: var(--print-photo-alpha, 1);
+  will-change: filter, opacity;
+}
+/* The overlay layer is only the template artwork: no card chrome behind it. */
+.printer-strip-frame .layout-canvas-overlay {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  max-height: none;
+  aspect-ratio: auto;
+}
+/* Blur must not bleed outside the strip's edges. */
+.printer-strip-frame .single-strip-clip { overflow: hidden; }
+
+/* ── PRINT & QR: strip backing + 1px gray stroke ─────────────────────────────
+   White backing: the strip's box is solid white beneath the (blurred / semi-transparent) photo
+   layer and the template, so the blue printer pill and page grid never show through while it
+   prints out. Stroke: a 1px gray box-shadow ring OUTSIDE the box (no border, so the strip's
+   size, aspect ratio and layout are unchanged). Both ride the frame's own transform, so they
+   move with the strip exactly like the existing animation. Screen only — not in any export. */
+#page-printing.printer-ui .printer-strip-frame {
+  background: #ffffff;
+  box-shadow: 0 0 0 1px #9e9e9e;
+  border-radius: 4px;          /* matches .layout-canvas-overlay */
+}
+/* When the stitched video takes over, fade BOTH layers (the video has the
+   template baked in) — base rules only fade .layout-canvas. */
+.printing-media-stage canvas.is-fading {
+  transition: opacity 0.28s ease;
+  opacity: 0 !important;
+}
+
+
+/* ── PRINT & QR: Wide Mini ───────────────────────────────────────────────────
+   Strip width --wm-w (4:3, capped by both screen height and width). The blue
+   printer pill is widened to wrap the strip with a margin on each side so it
+   emerges cleanly from the slot; once printed the strip is centred on the
+   SCREEN (the window gets bottom padding equal to its top offset, so
+   align-items:center lands on 50vh); the receipt moves right to clear it.
+   printing.js stamps data-print-frame on #page-printing. */
+#page-printing.printer-ui[data-print-frame="wide-mini"] {
+  --wm-w: min(66.67vh, 36vw);
+}
+#page-printing.printer-ui[data-print-frame="wide-mini"] .printer-pill {
+  width: calc(var(--wm-w) + 7vw);
+}
+#page-printing.printer-ui[data-print-frame="wide-mini"] .printer-strip-window {
+  box-sizing: border-box;
+  padding-bottom: 13.35vh;     /* mirrors top:13.35vh → centre of content box = 50vh */
+  align-items: center;
+}
+#page-printing.printer-ui[data-print-frame="wide-mini"] .printer-strip-frame {
+  width: var(--wm-w);
+  height: auto;
+  margin-top: 0;
+  aspect-ratio: 4 / 3;
+}
+#page-printing.printer-ui[data-print-frame="wide-mini"] .printing-qr-col {
+  left: 73.5vw;
+}
+
+
+/* ── PRINT & QR: Postcard (Landscape) ────────────────────────────────────────
+   Same treatment as Wide Mini (pill widened around the strip, strip centred on the screen once
+   printed, receipt moved right to clear it) but for the 3:2 (3600 x 2400) postcard sheet. */
+#page-printing.printer-ui[data-print-frame="postcard-landscape"] {
+  --pc-w: min(66.67vh, 36vw);
+}
+#page-printing.printer-ui[data-print-frame="postcard-landscape"] .printer-pill {
+  width: calc(var(--pc-w) + 7vw);
+}
+#page-printing.printer-ui[data-print-frame="postcard-landscape"] .printer-strip-window {
+  box-sizing: border-box;
+  padding-bottom: 13.35vh;     /* mirrors top:13.35vh → centre of content box = 50vh */
+  align-items: center;
+}
+#page-printing.printer-ui[data-print-frame="postcard-landscape"] .printer-strip-frame {
+  width: var(--pc-w);
+  height: auto;
+  margin-top: 0;
+  aspect-ratio: 3 / 2;
+}
+#page-printing.printer-ui[data-print-frame="postcard-landscape"] .printing-qr-col {
+  left: 73.5vw;
+}
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * FULL-SCREEN DIM — Photo Taking guide + Convert-to-Keychain popup
+ * Both overlays are children of #kiosk, which is a 16:9 box centred in the window and clips its
+ * children, so on any window that is not exactly 16:9 (or with sub-pixel rounding) the dim stopped
+ * at the kiosk edge and left an undimmed white gap (bottom / sides). This fixed backdrop sits BEHIND
+ * #kiosk (it is the first positioned element in <body>), covers the whole window, and fades in with
+ * the overlay, so the dim reaches every edge. Inside the kiosk the overlays still do the dimming.
+ * ══════════════════════════════════════════════════════════════════════════ */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+body:has(#shootingGuideOverlay.sg-visible)::before {
+  opacity: 1;
+  transition-duration: 0.6s;
+}
+body:has(#convertKeychainModal.show)::before {
+  opacity: 1;
+  transition-duration: 0.22s;
+}
+@media (prefers-reduced-motion: reduce) {
+  body::before { transition: none; }
+}
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * PRINT & QR — receipt QR slot while the upload is still running
+ *   The print animation no longer waits for the upload, so the receipt can appear first. Its QR slot keeps
+ *   the exact footprint of the QR and shows "Uploading…" until printing.js swaps the QR in (_onQrReady
+ *   removes .qr-pending). Receipt layout only; the legacy (flipbook) layout is untouched.
+ * ══════════════════════════════════════════════════════════════════════════ */
+#page-printing.printer-ui .qr-wrap.qr-pending { position: relative; }
+#page-printing.printer-ui .qr-wrap.qr-pending #qrCodeCanvas { visibility: hidden; }
+#page-printing.printer-ui .qr-wrap.qr-pending::after {
+  content: "Uploading…";
+  position: absolute;
+  inset: 0.5vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f3f4f6;
+  font-family: 'Clash Grotesk', var(--font-ui, sans-serif);
+  font-size: 1.6vh;
+  font-weight: 500;
+  color: #6b7076;
+  animation: qrPendingPulse 1.3s ease-in-out infinite;
+}
+@keyframes qrPendingPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) {
+  #page-printing.printer-ui .qr-wrap.qr-pending::after { animation: none; }
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * VINTAGE FRAMES — Page 4 "Filter" button + circle options
+ * (index.html #vintageFilterBar, wired by selection.js _setupVintageFilterUI)
+ *
+ * White by default, blue (--ui-blue) when selected / open, Clash Grotesk, no glow.
+ * The three options are circles (Original / B&W / Vintage Glow); the selected one gets
+ * the blue ring. Every state change eases in/out (0.32 s ease-in-out).
+ * Sizes are in vh/vw like the rest of the kiosk so it scales with the screen.
+ * ═══════════════════════════════════════════════════════════════════════════ */
+.vintage-filter-bar[hidden] { display: none !important; }
+.vintage-filter-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 1.8vw;
+  margin-top: 1.6vh;
+  min-height: 9.6vh;
+  transition: opacity 0.5s ease;
+}
+.vintage-filter-bar.vf-leaving { opacity: 0; pointer-events: none; }
+
+/* "Filter" pill */
+#kiosk .vintage-filter-bar .vf-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.9vh;
+  height: 6.4vh;
+  padding: 0 2vw 0 1.6vw;
+  border-radius: 999px;
+  border-style: solid;
+  border-width: var(--ui-stroke-w);
+  border-color: var(--border, #d9dce1);
+  background: #ffffff;
+  color: var(--studrio-black);
+  font-family: 'Clash Grotesk', var(--font-ui, sans-serif);
+  font-weight: 600;
+  font-size: 2.3vh;
+  box-shadow: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.32s ease-in-out,
+              border-color     0.32s ease-in-out,
+              transform        0.32s ease-in-out;
+}
+#kiosk .vintage-filter-bar .vf-toggle:active { transform: scale(0.96); }
+/* Selected = tray open */
+#kiosk .vintage-filter-bar.open .vf-toggle {
+  background: var(--ui-blue);
+  border-color: var(--ui-blue-stroke);
+}
+.vintage-filter-bar .vf-toggle-icon { width: 3.2vh; height: 3.2vh; }
+.vintage-filter-bar .vf-toggle-value {
+  font-weight: 500;
+  font-size: 1.8vh;
+  opacity: 0.6;
+}
+.vintage-filter-bar .vf-toggle-value::before { content: "· "; }
+
+/* Tray of circles — slides open to the right of the pill */
+.vintage-filter-bar .vf-tray {
+  display: flex;
+  align-items: flex-start;
+  gap: 2.2vw;
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  padding: 1vh 0.8vh 0.6vh;          /* room for the ring/outline so overflow doesn't clip it */
+  transform: translateX(-1.2vw);
+  pointer-events: none;
+  transition: max-width 0.45s cubic-bezier(0.4, 0, 0.2, 1),
+              opacity 0.3s ease,
+              transform 0.45s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.vintage-filter-bar.open .vf-tray {
+  max-width: 60vw;
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.vintage-filter-bar .vf-option {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.8vh;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.vintage-filter-bar .vf-circle {
+  position: relative;
+  width: 6.6vh;
+  height: 6.6vh;
+  border-radius: 50%;
+  border: var(--ui-stroke-w) solid #ffffff;
+  box-shadow: 0 0 0 0.2vh var(--border, #d9dce1);
+  overflow: hidden;
+  background-color: #ffffff;
+  transition: transform    0.32s ease-in-out,
+              box-shadow   0.32s ease-in-out,
+              border-color 0.32s ease-in-out;
+}
+.vintage-filter-bar .vf-option:active .vf-circle { transform: scale(0.92); }
+
+/* Swatches — a small preview of each look */
+.vintage-filter-bar .vf-circle-none {
+  background: linear-gradient(145deg, #c9d6e4 0%, #e9d2c4 55%, #f4e4d8 100%);
+}
+.vintage-filter-bar .vf-circle-bw {
+  background: linear-gradient(145deg, #121212 0%, #7e7e7e 50%, #f0f0f0 100%);
+}
+.vintage-filter-bar .vf-circle-glow {
+  background:
+    radial-gradient(circle at 50% 46%, #ffffff 0 40%, #f7f4f2 78%, #efebe8 100%);
+}
+.vintage-filter-bar .vf-circle-glow::after {          /* orange edge light-leak, like the filter */
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: inset -0.7vh -0.5vh 1vh rgba(255, 118, 52, 0.75);
+}
+
+.vintage-filter-bar .vf-label {
+  font-family: 'Clash Grotesk', var(--font-ui, sans-serif);
+  font-weight: 500;
+  font-size: 1.7vh;
+  color: var(--text-dim, #666b73);
+  white-space: nowrap;
+  transition: color 0.32s ease-in-out;
+}
+
+/* Selected */
+.vintage-filter-bar .vf-option.active .vf-circle {
+  border-color: var(--ui-blue);
+  box-shadow: 0 0 0 var(--ui-stroke-w) var(--ui-blue-stroke);
+  transform: scale(1.06);
+}
+.vintage-filter-bar .vf-option.active .vf-label {
+  color: var(--studrio-black);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vintage-filter-bar,
+  .vintage-filter-bar .vf-tray,
+  .vintage-filter-bar .vf-circle,
+  .vintage-filter-bar .vf-label,
+  #kiosk .vintage-filter-bar .vf-toggle { transition: none; }
+}
+
+/* Template page category tabs: "All" + 7 categories can be wider than the screen.
+   Scroll sideways (touch/drag, no visible scrollbar) instead of clipping the last tabs. */
+.template-category-tabs {
+  overflow-x: auto;
+  overflow-y: hidden;
+  justify-content: safe center;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.template-category-tabs::-webkit-scrollbar { display: none; }
+.template-cat-tab { flex-shrink: 0; }
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * QUEUE SYSTEM (minor update) — page-ticket header, deck, PIN panel + border states, screensaver, slide.
+ * Selectors carry an extra #kiosk so they win over queue-ticket.css, which loads after this file.
+ * ══════════════════════════════════════════════════════════════════════════ */
+/*
+ * QUEUE-REDESIGN.CSS — Queue System minor update (page-ticket)
+ * Load AFTER queue-ticket.css. Reference: Queue_System.jpg (1920×1080).
+ *
+ *   1. Header          : mascot + "Welcome to Studrio"
+ *   2. Template deck   : 4–5 fanned template thumbnails (app.js (QUEUE SYSTEM))
+ *   3. PIN panel       : card on the right; result shown by the PIN field's BORDER colour
+ *   4. Bottom-left logo: Studrio logo only (status text removed)
+ *   5. Screensaver     : black, logo bottom-left, "Tap the screen to open" bottom-right
+ *   6. Slide transition: two white pages sliding left → right (Queue → Template Selection)
+ *
+ * queue-ticket.css was not available when this was written, so the geometry below is set
+ * explicitly (with !important where the old file is likely to have set the same property).
+ */
+
+/* ══ 1. HEADER ═════════════════════════════════════════════════════════════ */
+#kiosk #page-ticket .sb-page-title-group { gap: 2.4vw; }
+#kiosk #page-ticket .sb-page-icon.queue-mascot {
+  height: 9.4vh !important;
+  width: auto !important;
+  object-fit: contain;
+}
+#kiosk #page-ticket .sb-page-title {
+  font-size: 4.6vh;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+#kiosk #page-ticket .sb-page-subtitle { display: none !important; }
+
+
+/* ══ 2. TEMPLATE DECK ══════════════════════════════════════════════════════ */
+.queue-deck {
+  position: absolute;
+  left: 10.5vw;
+  top: 14vh;
+  width: 46vw;
+  height: 74vh;
+  z-index: 1;
+  pointer-events: none;
+}
+.queue-deck-card {
+  position: absolute;
+  top: var(--qd-top, 10%);
+  left: var(--qd-left, 0%);
+  z-index: var(--qd-z, 1);
+  transform: rotate(var(--qd-rot, 0deg));
+  transform-origin: 50% 60%;
+  will-change: transform;
+}
+.queue-deck-card img {
+  display: block;
+  height: 62vh;
+  width: auto;
+  max-width: none;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+/* the card that is beating sits on top of its neighbours */
+.queue-deck-card.qd-beat { z-index: 20; }
+
+
+/* ══ 3. PIN PANEL ══════════════════════════════════════════════════════════ */
+#kiosk #page-ticket .ticket-pin-wrap {
+  position: absolute !important;
+  left: 70.6vw !important;
+  top: 23.6vh !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: 25.5vw !important;
+  height: 60.7vh !important;
+  transform: none !important;
+  margin: 0 !important;
+  padding: 3.4vh 1.9vw 3.4vh !important;
+  box-sizing: border-box !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: space-between !important;
+  background: #FFFEFB !important;
+  border: 1px solid #EEEBE3 !important;
+  border-radius: 3.7vh !important;
+  box-shadow: none !important;
+  z-index: 2;
+}
+
+/* PIN field — border colour is the status indicator */
+#kiosk #page-ticket .ticket-pin-field {
+  height: 10.9vh !important;
+  min-height: 0 !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  border-radius: 999px !important;
+  background: #FFFAE0 !important;
+  border: 0.6vh solid #FFF1B0 !important;
+  box-shadow: none !important;
+  transition: border-color 0.25s ease, background-color 0.25s ease;
+}
+#kiosk #page-ticket .ticket-pin-value {
+  font-size: 6.2vh !important;
+  font-weight: 400 !important;
+  letter-spacing: 0.34em;
+  padding-left: 0.34em;               /* optical centring of the letter-spacing */
+  color: #1c1e21;
+}
+#kiosk #page-ticket .ticket-pin-value:empty::before,
+#kiosk #page-ticket .ticket-pin-value:empty::after { color: #CFCBC0; }
+
+/* result: valid = green, invalid = red (app.js (QUEUE SYSTEM) sets data-state) */
+#kiosk #page-ticket .ticket-pin-field[data-state="valid"] {
+  border-color: #3DC46B !important;
+  background: #F1FCF4 !important;
+}
+#kiosk #page-ticket .ticket-pin-field[data-state="invalid"] {
+  border-color: #F0523F !important;
+  background: #FFF3F1 !important;
+}
+
+/* "Enter Ticket Code" replaces the status line */
+#kiosk #page-ticket .ticket-pin-label {
+  margin: 0;
+  text-align: center;
+  font-family: var(--font-ui, 'Clash Grotesk', system-ui, sans-serif);
+  font-size: 3.9vh;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: #111;
+}
+/* status messages (correct / incorrect) are gone — element stays in the DOM for queue-ticket-kiosk.js */
+#kiosk #page-ticket .ticket-pin-msg { display: none !important; }
+
+/* keypad */
+#kiosk #page-ticket .ticket-pin-pad {
+  display: grid !important;
+  grid-template-columns: repeat(3, 1fr) !important;
+  gap: 1.3vh 0.55vw !important;
+  width: 100% !important;
+  margin: 0 !important;
+}
+#kiosk #page-ticket .ticket-pin-key {
+  height: 8vh !important;
+  min-height: 0 !important;
+  width: auto !important;
+  border-radius: 999px !important;
+  background: #FFFFFF !important;
+  border: 1px solid #DEDCD6 !important;
+  box-shadow: none !important;
+  font-family: var(--font-ui, 'Clash Grotesk', system-ui, sans-serif);
+  font-size: 3.3vh !important;
+  font-weight: 300 !important;
+  color: #111 !important;
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+#kiosk #page-ticket .ticket-pin-key--aux {
+  background: #FFF8E1 !important;
+  border-color: #E9E0C2 !important;
+  font-size: 2.1vh !important;
+  font-weight: 400 !important;
+}
+#kiosk #page-ticket .ticket-pin-key:active { transform: scale(0.95); }
+
+
+/* ══ 4. BOTTOM-LEFT LOGO ONLY ══════════════════════════════════════════════ */
+#kiosk #page-ticket .ticket-scan-cta {
+  position: absolute !important;
+  left: 3vw !important;
+  bottom: 2.4vh !important;
+  right: auto !important;
+  top: auto !important;
+  width: auto !important;
+  background: none !important;
+  z-index: 2;
+}
+#kiosk #page-ticket .ticket-scan-cta-logo { height: 4.4vh !important; width: auto !important; }
+#kiosk #page-ticket .ticket-scan-cta-status-row { display: none !important; }   /* "Enter the 5-digit code…" prompt removed */
+
+
+/* ══ 5. SCREENSAVER ════════════════════════════════════════════════════════ */
+#queueScreensaver {
+  position: absolute;
+  inset: 0;
+  z-index: 9500;                      /* above the page transition overlays (9000 / 9100) */
+  background: #000;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.9s ease, visibility 0s linear 0.9s;
+  cursor: pointer;
+}
+#queueScreensaver.on {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: all;                /* swallows the wake-up tap */
+  transition: opacity 0.9s ease, visibility 0s;
+}
+#queueScreensaver.waking { transition: opacity 0.35s ease, visibility 0s linear 0.35s; }
+#queueScreensaver .qss-logo {
+  /* same box as the Queue page's bottom-left logo (.ticket-scan-cta: left 3vw / bottom 2.4vh / height 4.4vh)
+     so the logo does not jump when the screensaver fades in or out */
+  position: absolute;
+  left: 3vw;
+  bottom: 2.4vh;
+  height: 4.4vh;
+  width: auto;
+  transform: none;
+  filter: brightness(0) invert(1);    /* the logo asset is dark — show it white on black */
+}
+#queueScreensaver .qss-hint {
+  /* bottom-right corner, vertically centred on the logo's row (mirror of the logo's 3vw / 2.4vh offsets) */
+  position: absolute;
+  right: 3vw;
+  bottom: 2.4vh;
+  height: 4.4vh;
+  display: flex;
+  align-items: center;
+  font-family: var(--font-ui, 'Clash Grotesk', system-ui, sans-serif);
+  font-size: 2.4vh;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+
+/* ══ 6. SLIDE TRANSITION (Queue → Template Selection) ═══════════════════════ */
+#qSlide {
+  position: absolute;
+  inset: 0;
+  z-index: 9100;                      /* above #stOverlay (9000), below the screensaver (9500) */
+  overflow: hidden;
+  display: none;
+  pointer-events: none;
+}
+#qSlide.on { display: block; pointer-events: all; }   /* swallow taps while it plays */
+#qSlide .qs-panel {
+  position: absolute;
+  inset: 0;
+  background: #ffffff;
+  transform: translateX(-101%);
+  will-change: transform;
+}
+#qSlide .qs-a { z-index: 2; }         /* first page: logo */
+#qSlide .qs-b { z-index: 1; }         /* second page: follows, then lifts to reveal Template Selection */
+#qSlide .qs-logo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14vw;
+  height: auto;
+  transform: translate(-50%, -50%);
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #queueScreensaver, #queueScreensaver.on, #queueScreensaver.waking { transition: none; }
+  #page-ticket .ticket-pin-field { transition: none; }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * PHOTO TAKING EXTRAS (minor update) — no-photo reminder + camera-mode dimming (also used by inside.html)
+ * ══════════════════════════════════════════════════════════════════════════ */
+/*
+ * PHOTO-TAKING-EXTRAS.CSS — Photo Taking minor update. Loaded by index.html AND inside.html.
+ *
+ *   1. #photoReminder  : centre-of-screen reminder + capture-button pulse at 100 / 60 / 30 s left while < 4 photos are taken
+ *                        (shooting.js / shooting-drop.js toggle its classes; display-sync.js mirrors them to the inside display)
+ *   2. .cam-dim        : camera-mode buttons drop to 45 % opacity after 5 s without a touch (full opacity again on touch) (js/camera-dim.js)
+ */
+
+/* ══ 1. NO-PHOTO REMINDER ═════════════════════════════════════════════════
+   Redesigned: (1) the message "Tap the capture button / to take your picture" fades in over the live view,
+   (2) once it has faded out the capture button pulses twice. Shown at 100 / 60 / 30 s left while fewer than
+   4 photos are taken (shooting.js / shooting-drop.js). The pulse is driven by the reminder's own class through
+   :has(), so it works in inside.html too (display-sync mirrors #photoReminder's class there). */
+.photo-reminder {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  z-index: 95;                       /* above the pages and timer, below the shooting guide (100) */
+  pointer-events: none;
+  visibility: hidden;
+}
+.photo-reminder.pr-show { visibility: visible; }
+
+/* The main display is not where guests stand in dual-screen mode — the inside display shows it. */
+body.dual-screen #photoReminder { display: none !important; }
+
+/* old ping rings + icon are not part of the new design (kept in the markup) */
+.photo-reminder .pr-ring,
+.photo-reminder .pr-icon { display: none !important; }
+
+.photo-reminder .pr-card {
+  position: absolute;
+  left: 0; top: 0;
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  box-sizing: border-box;
+  padding: 3vh 4vw 3.2vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.8vh;
+  text-align: center;
+  background: rgba(0, 0, 0, 0.4);    /* soft scrim so the white text reads on a bright live view */
+  border-radius: 3.4vh;
+  text-shadow: 0 0.2vh 1.4vh rgba(0, 0, 0, 0.45);
+}
+.photo-reminder .pr-title {
+  font-family: var(--font-ui, 'Clash Grotesk', system-ui, sans-serif);
+  font-size: 6.4vh; font-weight: 600; line-height: 1.1; letter-spacing: -0.03em; color: #ffffff;
+  white-space: nowrap;
+}
+.photo-reminder .pr-sub {
+  font-family: var(--font-ui, 'Clash Grotesk', system-ui, sans-serif);
+  font-size: 3vh; font-weight: 600; letter-spacing: -0.01em; color: #ffffff;
+  white-space: nowrap;
+}
+
+/* Two identical variants (v1 / v2): js alternates them so the animations restart every time and the
+   class attribute that display-sync mirrors actually changes between triggers. */
+.photo-reminder.pr-v1 .pr-card { animation: prMsg1 2.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.photo-reminder.pr-v2 .pr-card { animation: prMsg2 2.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+@keyframes prMsg1 {
+  0%   { opacity: 0; transform: translate(-50%, -46%) scale(0.96); }
+  14%  { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  80%  { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(0.98); }
+}
+@keyframes prMsg2 {
+  0%   { opacity: 0; transform: translate(-50%, -46%) scale(0.96); }
+  14%  { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  80%  { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(0.98); }
+}
+
+/* the capture button pulses twice, right after the message has gone (2.9 s) */
+body:has(#photoReminder.pr-v1) #btnShutter { animation: prBtn1 0.9s ease-in-out 2.9s 2 both; }
+body:has(#photoReminder.pr-v2) #btnShutter { animation: prBtn2 0.9s ease-in-out 2.9s 2 both; }
+@keyframes prBtn1 {
+  0%, 100% { transform: scale(1);    box-shadow: 0 0 0 0 rgba(240, 194, 49, 0.75); }
+  45%      { transform: scale(1.16); box-shadow: 0 0 0 2.4vh rgba(240, 194, 49, 0); }
+}
+@keyframes prBtn2 {
+  0%, 100% { transform: scale(1);    box-shadow: 0 0 0 0 rgba(240, 194, 49, 0.75); }
+  45%      { transform: scale(1.16); box-shadow: 0 0 0 2.4vh rgba(240, 194, 49, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .photo-reminder.pr-v1 .pr-card, .photo-reminder.pr-v2 .pr-card { animation-duration: 2.8s; }
+  body:has(#photoReminder.pr-v1) #btnShutter,
+  body:has(#photoReminder.pr-v2) #btnShutter { animation-name: prBtnRM; }
+  @keyframes prBtnRM {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(240, 194, 49, 0.75); }
+    45%      { box-shadow: 0 0 0 2.4vh rgba(240, 194, 49, 0); }
+  }
+}
+
+
+/* ══ 2. CAMERA-MODE BUTTONS: 45 % OPACITY WHEN IDLE ═══════════════════════ */
+/* On the GROUP (not the buttons): display-sync mirrors the buttons' class attribute to the inside display,
+   so putting the class on them would be overwritten. Each window dims its own copy. */
+#kiosk .shooting-ctrl-group {
+  transition: opacity 0.45s ease;
+}
+#kiosk .shooting-ctrl-group.cam-dim {
+  opacity: 0.45 !important;           /* less visible after 5 s idle, but still noticeable (was 0.15) */
+}
+@media (prefers-reduced-motion: reduce) {
+  #kiosk .shooting-ctrl-group { transition: none; }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * PRINT & QR — gray printer pill + mascot (minor update; mascot markup is built in printing.js _setupPrinterUi)
+ * ══════════════════════════════════════════════════════════════════════════ */
+/*
+ * PRINT-MASCOT.CSS — Print & QR minor update. Reference: Print___QR_with_mascot.jpg
+ *
+ * The printer pill goes from blue to the grey pill of the reference, and the yellow Studrio mascot
+ * sits on top of it, looking over the edge. The mascot is a child of #printerPill (built in
+ * printing.js → _setupPrinterUi), so it slides in with the pill (.pill-in, transitions.css) and
+ * follows every per-frame pill override (Wide Mini / Postcard) in style-redesign.css.
+ *
+ * Recreated as inline SVG (the Print_Pill.png asset was not available while building this).
+ * Pill geometry is unchanged, so the strip's slot alignment is untouched — only colours + mascot change.
+ * Load after style-redesign.css / transitions.css.
+ */
+
+#kiosk #page-printing .printer-pill {
+  background: #7B7B7B;
+  border-color: #8F8F8F;
+}
+#kiosk #page-printing .printer-slot {
+  background: #2A2A2A;
+  border-color: #2A2A2A;
+}
+
+/* Mascot tab: 148 × 58 px at 1920 wide, centred on the pill, flush with its top edge */
+#kiosk #page-printing .printer-mascot {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 0.5vh);        /* pill border is 0.55vh: tuck the tab a hair under it */
+  width: 7.7vw;
+  aspect-ratio: 148 / 58;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+#kiosk #page-printing .printer-mascot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+#kiosk #page-printing .printer-mascot .pm-body {
+  fill: #FFD93B;
+  stroke: #FFE98A;
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+#kiosk #page-printing .printer-mascot .pm-eye   { fill: #1F1B0A; }
+#kiosk #page-printing .printer-mascot .pm-mouth,
+#kiosk #page-printing .printer-mascot .pm-wink {
+  fill: none;
+  stroke: #4A3F0C;
+  stroke-width: 3.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Print_Pill.png (assets/designs/Print_Pill.png) is the intended mascot face. printing.js adds it inside .printer-mascot;
+   once it has loaded the old inline-SVG drawing is hidden (it stays as the fallback if the PNG is missing). */
+#kiosk #page-printing .printer-mascot .pm-img { display: none; }
+#kiosk #page-printing .printer-mascot.has-img .pm-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: 50% 100%;           /* sits on the pill's top edge */
+  user-select: none;
+  -webkit-user-drag: none;
+}
+#kiosk #page-printing .printer-mascot.has-img svg { display: none; }
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * KIOSK FILLS THE WINDOW — removes the white bar under the screen (all pages).
+ * #kiosk was a 16:9 box centred with top:50% / translate(-50%,-50%) and max-width / max-height caps. On a window
+ * that is not exactly 16:9 (or with sub-pixel rounding) it stopped short of the window edge and the white html/body
+ * background showed as a strip (visible on dark pages: live view, guide, camera check, login). It now covers the
+ * whole window. On an exact 16:9 screen nothing changes. Also applies to inside.html.
+ * ══════════════════════════════════════════════════════════════════════════ */
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+}
+#kiosk:not(.gallery-mode) {          /* gallery-mode (phone gallery) keeps its own scrolling layout */
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  transform: none !important;
+  aspect-ratio: auto !important;
 }

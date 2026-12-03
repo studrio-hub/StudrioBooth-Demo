@@ -22,7 +22,8 @@
  * URL format: https://studrio.cc/g/#<sessionId>
  *
  * Expiry: galleries last 72 hours from the session's creation time. A live
- * countdown (hours/minutes/seconds) replaces the old static note; once it
+ * countdown pill shows ONE unit at a time — hours ("Expires in 60 Hours"), then once under an
+ * hour minutes, then once under a minute seconds — instead of the full h/m/s string; once it
  * reaches 0 — or the link is opened after that point — the page shows
  * "This gallery has expired." instead of the media or "Gallery not found".
  * Creation time comes from the session row (created_at) when available;
@@ -87,10 +88,12 @@
       return;
     }
     const totalSec = Math.floor(remaining / 1000);
-    const h = Math.floor(totalSec / 3600);
-    const m = Math.floor((totalSec % 3600) / 60);
-    const s = totalSec % 60;
-    if (els.expiryText) els.expiryText.textContent = `Expires in ${h}h ${pad2(m)}m ${pad2(s)}s`;
+    // hours → then minutes → then seconds (one unit at a time, rounded down)
+    let value, unit;
+    if (totalSec >= 3600)     { value = Math.floor(totalSec / 3600); unit = "Hour"; }
+    else if (totalSec >= 60)  { value = Math.floor(totalSec / 60);   unit = "Minute"; }
+    else                      { value = Math.max(1, totalSec);       unit = "Second"; }
+    if (els.expiryText) els.expiryText.textContent = `Expires in ${value} ${unit}${value === 1 ? "" : "s"}`;
   }
 
   function startCountdown(createdMs) {
@@ -103,6 +106,53 @@
 
   function isExpired(createdMs) {
     return createdMs != null && Date.now() - createdMs >= EXPIRY_MS;
+  }
+
+  // ── Loading logo (the kiosk's loading reveal) ─────────────────────────────
+  // The outlined logo fills in left → right. The real load time is unknown, so the reveal eases up to ~92 %
+  // and waits there; when the gallery is ready _finishLoader() completes it to 100 % and then hides it.
+  const _reducedMotion = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+  let _loaderRaf = 0;
+  let _loaderP = 0;
+  let _loaderStop = false;
+
+  function _setLoaderProgress(p) {
+    const fill = document.querySelector("#galleryLoading .gl-fill");
+    if (fill) fill.style.setProperty("--gl-p", (p * 112).toFixed(2));   // same 0..112 % mask edge as the kiosk
+  }
+
+  function _startLoader() {
+    if (!els.loading) return;
+    if (_reducedMotion) { _loaderP = 1; _setLoaderProgress(1); return; }
+    const t0 = performance.now();
+    const step = (now) => {
+      if (_loaderStop || !els.loading || els.loading.hidden) return;
+      _loaderP = 0.92 * (1 - Math.exp(-Math.max(0, now - t0) / 1100));
+      _setLoaderProgress(_loaderP);
+      _loaderRaf = requestAnimationFrame(step);
+    };
+    _loaderRaf = requestAnimationFrame(step);
+  }
+
+  function _stopLoader() {
+    _loaderStop = true;
+    cancelAnimationFrame(_loaderRaf);
+  }
+
+  // Complete the reveal, hold a beat, then run `then` (hides the loading overlay).
+  function _finishLoader(then) {
+    _stopLoader();
+    if (!els.loading || els.loading.hidden) { if (then) then(); return; }
+    const from = _loaderP;
+    const dur  = _reducedMotion ? 1 : 320;
+    const t0   = performance.now();
+    const step = (now) => {
+      const k = Math.min(1, Math.max(0, (now - t0) / dur));
+      _setLoaderProgress(from + (1 - from) * k);
+      if (k < 1) requestAnimationFrame(step);
+      else setTimeout(() => { if (then) then(); }, _reducedMotion ? 0 : 160);
+    };
+    requestAnimationFrame(step);
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────
@@ -393,6 +443,8 @@
       m.addEventListener("load", () => { _loadedSlides.add(i); _fillThumbFromSlide(i); }, { once: true });
       m.src = url;
     } else {
+      const item = _items[i];
+      if (item && item.posterUrl) m.poster = item.posterUrl;   // no black box before the first frame
       m.src = url;
       m.play().catch(() => {});
     }
@@ -464,8 +516,8 @@
 
   // ── Render from session data ──────────────────────────────────────────────
   function render(data) {
-    // Hide loading immediately — we have data, whatever happens next
-    if (els.loading) els.loading.hidden = true;
+    // The loading logo stays up until the media is built (see _finishLoader below), so a half-built
+    // carousel is never visible behind it.
 
     // Build items list: strip → individual photos → video
     _items = [];
@@ -502,6 +554,10 @@
       _items.push({
         type:    "video",
         url:     data.finalStripVideoUrl,
+        // The photo strip is already on screen/cached (slide 1), so using it as
+        // the poster costs no extra download and the video slot is never black
+        // while the clip starts loading.
+        posterUrl: data.finalStripUrl || null,
         label:   "Video",
         mimeExt: extOf(data.finalStripVideoUrl, "webm")
       });
@@ -509,10 +565,11 @@
 
     if (!_items.length) {
       // Session exists but no media URLs yet — show processing state, not "not found"
+      _stopLoader();
       if (els.loading) {
         els.loading.innerHTML = `
-          <div class="gallery-loading-spinner"></div>
-          <span>Your gallery is still processing —<br>check back in a moment.</span>`;
+          <p class="gallery-not-found-title">Uploading Session</p>
+          <p class="gallery-not-found-body">Session uploading, please wait...</p>`;
         els.loading.hidden = false;
       }
       return;
@@ -551,6 +608,9 @@
     // Initial state: load the first slide right away (no debounce)
     _loadNear();
     _syncUI();
+
+    // Complete the logo reveal, then drop the loading overlay (never leave it stacked over the media)
+    _finishLoader(() => { if (els.loading) els.loading.hidden = true; });
   }
 
   // ── Session ID from URL hash ──────────────────────────────────────────────
@@ -560,6 +620,7 @@
 
   // ── Show not-found state ──────────────────────────────────────────────────
   function showNotFound() {
+    _stopLoader();
     if (els.loading) els.loading.hidden = true;
     if (els.notFound) els.notFound.hidden = false;
   }
@@ -576,6 +637,7 @@
     if (els.navPrev)    els.navPrev.hidden = true;
     if (els.navNext)    els.navNext.hidden = true;
     if (els.expiryBadge) els.expiryBadge.hidden = true;
+    _stopLoader();
     if (els.loading)    els.loading.hidden = true;
     if (els.notFound)   els.notFound.hidden = true;
     if (els.expired)    els.expired.hidden = false;
@@ -641,5 +703,6 @@
     if (createdMs != null) startCountdown(createdMs);
   }
 
+  _startLoader();
   init();
 })();

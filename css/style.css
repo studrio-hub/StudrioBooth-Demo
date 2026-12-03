@@ -13,6 +13,13 @@
 /* ── HIBANA — large numerals, counters, countdowns ──────────────────────── */
 @font-face { font-family: 'Hibana'; src: url('../assets/fonts/Hibana-SubMedium.woff2') format('woff2'); font-weight: 500; font-display: swap; }
 
+/* ── CLASH GROTESK — UI font (Light/Regular/Medium/Semibold/Bold) ───────── */
+@font-face { font-family: 'Clash Grotesk'; src: url('../assets/fonts/ClashGrotesk-Light.woff2') format('woff2'); font-weight: 300; font-display: swap; }
+@font-face { font-family: 'Clash Grotesk'; src: url('../assets/fonts/ClashGrotesk-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Clash Grotesk'; src: url('../assets/fonts/ClashGrotesk-Medium.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Clash Grotesk'; src: url('../assets/fonts/ClashGrotesk-Semibold.woff2') format('woff2'); font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Clash Grotesk'; src: url('../assets/fonts/ClashGrotesk-Bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+
 /* ── NEULIS — converted + registered for availability; not currently applied
    to any element (no existing font-family reference used it before this
    change), so registering it here does not alter any existing UI. ────────── */
@@ -37,14 +44,26 @@
   /* ── Redesign tokens (Pages 2–6) ────────────────────── */
   --grid-color: rgba(0,0,0,0.055);
   --grid-size: 48px;
-  --sb-next-radius: 0;
+  --sb-next-radius: 999px;
   --sb-next-grad-start: #fffbee;
   --sb-next-grad-end: #ffdd66;
   --sb-header-h: 10.35vh; /* +15% from 9.0vh per redesign spec */
 
   /* ── Font stack ─────────────────────────────────────── */
-  --font-ui:     'Neulis', 'Pretendard', 'PretendardVariable', system-ui, -apple-system, sans-serif;
+  --font-ui:     'Clash Grotesk', 'Pretendard', 'PretendardVariable', system-ui, -apple-system, sans-serif;
   --font-number: 'Hibana', 'Pretendard', system-ui, sans-serif;
+
+  /* ── Brand palette (Studrio sheet) — change colours here ── */
+  --c-yellow:      #FFD000;
+  --c-yellow-soft: #FFEFA6;
+  --c-blue:        #3AAEFF;
+  --c-blue-soft:   #9AD8FF;
+  --c-cream:       #F2EAE3;
+  --grad-yellow:   linear-gradient(90deg, var(--c-yellow-soft) 0%, var(--c-yellow) 50%, var(--c-yellow-soft) 100%);
+  --grad-blue:     linear-gradient(90deg, var(--c-blue-soft) 0%, var(--c-blue) 50%, var(--c-blue-soft) 100%);
+  --glow-yellow:   0 0.4vh 1.6vh rgba(255, 208, 0, 0.35);
+  --glow-blue:     0 0.4vh 1.6vh rgba(58, 174, 255, 0.35);
+  --live-radius:   2.2vh;   /* live-view corner radius */
 }
 
 /* ── SQUARE GRID BACKGROUND (Pages 2–6) ─────────────────────────────────── */
@@ -167,8 +186,8 @@
 /* Inactive (disabled): 1px black border, white background.
    Active (enabled): 1px black border, #ffe165 background. All-caps text. */
 .sb-btn-next {
-  background: #ffffff !important;
-  border: 1px solid #000000 !important;
+  background: var(--c-cream) !important;
+  border: none !important;
   border-radius: var(--sb-next-radius) !important;
   color: var(--text) !important;
   font-size: 1.6vh !important;
@@ -184,8 +203,9 @@
   position: relative;
 }
 .sb-btn-next:not(:disabled) {
-  background: #ffe165 !important;
-  border: 1px solid #000000 !important;
+  background: var(--grad-blue) !important;
+  box-shadow: var(--glow-blue) !important;
+  border: none !important;
 }
 .sb-btn-next:not(:disabled):hover {
   filter: brightness(0.96);
@@ -193,9 +213,9 @@
 }
 .sb-btn-next:not(:disabled):active { transform: scale(0.97); }
 .sb-btn-next:disabled {
-  background: #ffffff !important;
-  border: 1px solid #000000 !important;
-  color: var(--text-dim) !important;
+  background: var(--c-cream) !important;
+  border: none !important;
+  color: rgba(0, 0, 0, 0.4) !important;
   cursor: not-allowed;
   box-shadow: none !important;
 }
@@ -419,7 +439,7 @@ button {
 
 .btn {
   padding: 1.2vh 1.6vw;
-  border-radius: 10px;
+  border-radius: 999px;
   font-size: 1.5vh;
   font-weight: 600;
   letter-spacing: 0.03em;
@@ -507,7 +527,7 @@ button {
   padding: 1.6vh 0;
   width: 100%;
   border: none;
-  border-radius: var(--radius);
+  border-radius: 999px;
   background: var(--accent);
   color: #1a1a1a;
   font-size: 1.8vh;
@@ -884,14 +904,21 @@ button {
 .photos-taken-slash { font-size: 4.5vh; font-weight: 400; margin: 0 0.1em; }
 .photos-taken-total { font-size: 4.5vh; font-weight: 800; }
 
-/* Live preview frame — fills the middle, fully rectangular, no border-radius */
+/* Live preview frame — fills the middle, fully rectangular, no border-radius.
+   Minor Fix: explicit flex centering added so the live view is always
+   vertically centered in the frame (matters for the 4×6 fixed-width box,
+   and as a safe default for any case where the video/img doesn't yet
+   fill the full frame height). */
 .shooting-preview-frame {
   position: relative;
   flex: 1;
   min-height: 0;
   background: #000;
   overflow: hidden;
-  border-radius: 0 !important;
+  border-radius: var(--live-radius) !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 #shootingVideo, #shootingImg { width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease; }
 
@@ -1037,7 +1064,7 @@ button {
   padding: 1.4vh 1.6vw !important;
   background: #ffffff !important;
   border: 1.5px solid var(--border) !important;
-  border-radius: 10px !important;
+  border-radius: 999px !important;
   color: var(--text) !important;
   font-size: 1.6vh !important;
   font-weight: 600 !important;
@@ -1252,7 +1279,7 @@ button {
 .qty-btn {
   width: 9vh;
   height: 9vh;
-  border-radius: 14px;
+  border-radius: 999px;
   border: 2px solid var(--border);
   background: var(--panel);
   color: var(--text);
@@ -1329,7 +1356,7 @@ button {
   flex: 1;
   min-height: 0;
   background: #000;
-  border-radius: 0 !important;
+  border-radius: var(--live-radius) !important;
   overflow: hidden;
   border: none;
 }
@@ -1504,9 +1531,9 @@ button {
   align-items: baseline;
   gap: 0.3vw;
   padding: 0.9vh 1.4vw;
-  border: 2px solid #000000;
-  border-radius: 10px;
-  background: var(--panel);
+  border: none;
+  border-radius: 999px;
+  background: var(--c-cream);
   flex-shrink: 0;
   transition: background 0.15s ease;
 }
@@ -1529,7 +1556,7 @@ button {
   color: #000000;
   margin-left: 0.6vw;
 }
-.selection-counter-header.complete { background: #ffe165; }
+.selection-counter-header.complete { background: var(--grad-yellow); }
 /* Reuses the counterFlash keyframes defined below with .selection-counter-card.flash */
 .selection-counter-header.flash { animation: counterFlash 0.3s ease; }
 
@@ -1537,7 +1564,7 @@ button {
 .selection-counter-card {
   aspect-ratio: 4 / 3;
   background: var(--panel);
-  border: 2px solid #000000;
+  border: none;
   border-radius: 0px 0px 10px 0px; /* top-left: 0, top-right: 0, bottom-right: 10px, bottom-left: 0 */
   display: flex;
   flex-direction: column;
@@ -1561,7 +1588,7 @@ button {
   color: #000000;
   text-transform: uppercase;
 }
-.selection-counter-card.complete { background: var(--accent); border-color: #000000; }
+.selection-counter-card.complete { background: var(--accent); }
 .selection-counter-card.complete .selection-counter-number,
 .selection-counter-card.complete .selection-counter-total { color: #fff !important; }
 .selection-counter-card.complete .selection-counter-label { color: #000000 !important; }
@@ -1822,6 +1849,18 @@ button {
   overflow: visible;
 }
 .single-strip-clip[data-frame="wide-mini"] .layout-canvas {
+  width: 100% !important;
+  height: auto !important;
+  max-height: 72vh !important;
+}
+
+/* postcard-landscape: full 3600×2400 canvas (3:2 landscape), fills the preview column width like wide-mini. */
+.single-strip-clip[data-frame="postcard-landscape"] {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.single-strip-clip[data-frame="postcard-landscape"] .layout-canvas {
   width: 100% !important;
   height: auto !important;
   max-height: 72vh !important;
@@ -2117,7 +2156,9 @@ button {
 }
 
 /* 2×6 long frame — tall portrait strip */
-.printing-video-frame[data-frame="2x6"] {
+.printing-video-frame[data-frame="2x6"],
+.printing-video-frame[data-frame="vintage-2x6"],
+.printing-video-frame[data-frame="frameless-strip"] {
   aspect-ratio: 2 / 6;
 }
 /* 4×6 wide frame */
@@ -2146,6 +2187,15 @@ button {
 /* wide-mini: preview 2400×1800 → 4:3 */
 .printing-video-frame[data-frame="wide-mini"] {
   aspect-ratio: 2400 / 1800;
+}
+/* postcard-landscape: full 3600×2400 sheet → 3:2 landscape. Width-constrained like film-duo so it never
+   outgrows the column or overlaps .printing-qr-col. */
+.printing-video-frame[data-frame="postcard-landscape"] {
+  aspect-ratio: 3600 / 2400;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: 82%;
 }
 
 /* Photo overlay layer removed — video strip shows directly, no photo fade */
@@ -2285,17 +2335,17 @@ button {
 /* Inactive/disabled state: 1px black border, white background */
 .printing-done-btn:disabled,
 .printing-done-btn:not(.ready) {
-  background: #ffffff !important;
-  border: 1px solid #000000 !important;
-  color: var(--text-dim) !important;
+  background: var(--c-cream) !important;
+  border: none !important;
+  color: rgba(0, 0, 0, 0.4) !important;
   cursor: not-allowed !important;
   box-shadow: none !important;
 }
 
 /* Active/ready state: 1px black border, #ffe165 background */
 .printing-done-btn.ready {
-  background: #ffe165 !important;
-  border: 1px solid #000000 !important;
+  background: var(--grad-blue) !important;
+  border: none !important;
   color: var(--text) !important;
   cursor: pointer !important;
   box-shadow: none !important;
@@ -2734,7 +2784,7 @@ button {
   aspect-ratio: 3 / 2;
   border-radius: 8px;
   background: #f4f4f4;
-  border: 1.5px solid rgba(0,0,0,0.18);
+  border: none;
   overflow: hidden;
   flex-shrink: 0;
   position: relative;
@@ -2783,22 +2833,35 @@ button {
   text-align: center;
 }
 
-/* Centers the SHUTTER button in the space between the counter and DONE. */
+/* Centers the SHUTTER button (and its "Press to Capture" label) in the
+   space between the counter and DONE. */
 .shooting-shutter-wrap {
   flex: 1;
   min-height: 0;
   width: 100%;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 1.2vh;
+}
+
+.shooting-shutter-label {
+  font-size: 2vh;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+  text-align: center;
 }
 
 .shooting-shutter-btn {
-  width: 6.4vw;
-  height: 6.4vw;
+  width: 7.7vw;
+  height: 7.7vw;
   border-radius: 50%;
   background: #ffffff;
-  border: 3px solid #000000;
+  border: none;
+  box-shadow: 0 0 0 0.25vh #ececec, 0 0.6vh 2vh rgba(0, 0, 0, 0.14);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2812,7 +2875,7 @@ button {
   height: 72%;
   border-radius: 50%;
   background: #ffe165;
-  border: 2px solid #000000;
+  border: none;
   pointer-events: none;
 }
 .shooting-shutter-btn:not(:disabled):active { transform: scale(0.92); }
@@ -2911,4 +2974,116 @@ button {
   height: 100%;
   object-fit: cover;
   transition: transform 0.2s ease;
+}
+
+/* ── Camera Check: template sync panel (right side panel) ────────────────
+ * Lives inside .camera-check-right-panel — the previously empty dark panel
+ * on the right of the camera-check page. Uses the same panel background and
+ * color palette as the left info panel.
+ * ────────────────────────────────────────────────────────────────────────── */
+
+.cc-sync-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1.4vh;
+  padding: 3vh 2vw;
+  width: 100%;
+}
+
+/* "Templates" section label — matches .camera-check-label exactly */
+.cc-sync-label {
+  font-size: 1.2vh;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(255,255,255,0.55);
+}
+
+/* Status row: dot + message text */
+.cc-sync-status {
+  display: flex;
+  align-items: center;
+  gap: 0.7vw;
+}
+
+/* Colored dot — state variants toggled by JS */
+.cc-sync-dot {
+  width: 0.9vh;
+  height: 0.9vh;
+  border-radius: 50%;
+  flex-shrink: 0;
+  transition: background-color 0.3s ease;
+}
+.cc-sync-dot--idle    { background: rgba(255,255,255,0.35); }
+.cc-sync-dot--syncing { background: var(--accent, #f0c231); animation: cc-dot-pulse 0.9s ease-in-out infinite; }
+.cc-sync-dot--online  { background: #1fae63; }
+.cc-sync-dot--offline { background: rgba(255,255,255,0.35); }
+.cc-sync-dot--error   { background: #e0403f; }
+
+@keyframes cc-dot-pulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.35; }
+}
+
+/* Status message text */
+.cc-sync-msg {
+  font-size: 1.3vh;
+  font-weight: 500;
+  color: rgba(255,255,255,0.75);
+  line-height: 1.3;
+}
+
+/* "Check for Updates" button — outlined, Studrio yellow on press */
+.cc-sync-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.6vw;
+  padding: 1.1vh 1.4vw;
+  background: transparent;
+  border: 2px solid rgba(255,255,255,0.3);
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 1.3vh;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+  white-space: nowrap;
+}
+.cc-sync-btn:hover:not(:disabled) {
+  background: rgba(240,194,49,0.15);
+  border-color: var(--accent, #f0c231);
+  color: var(--accent, #f0c231);
+}
+.cc-sync-btn:active:not(:disabled) {
+  background: rgba(240,194,49,0.25);
+}
+.cc-sync-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Inline spinner shown while syncing */
+.cc-sync-spinner {
+  display: inline-block;
+  width: 1.4vh;
+  height: 1.4vh;
+  border: 2px solid rgba(255,255,255,0.3);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: cc-spin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes cc-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* "Last checked: HH:MM" timestamp beneath the button */
+.cc-sync-last {
+  font-size: 1.1vh;
+  font-weight: 400;
+  color: rgba(255,255,255,0.35);
+  min-height: 1.4vh; /* reserve space so layout doesn't jump */
 }

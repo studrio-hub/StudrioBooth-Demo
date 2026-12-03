@@ -12,9 +12,24 @@
 
 <div id="galleryPage">
 
-  <!-- Top bar: title left, logo right -->
+  <!-- Outline filter for the loading logo (same effect as the kiosk's #stOutline, white outline on the dark page) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+    <filter id="galleryLogoOutline" x="-4%" y="-8%" width="108%" height="116%" color-interpolation-filters="sRGB">
+      <feMorphology in="SourceAlpha" operator="erode" radius="1.5" result="er"/>
+      <feComposite in="SourceAlpha" in2="er" operator="out" result="edge"/>
+      <feColorMatrix in="edge" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 1 0"/>
+    </filter>
+  </defs></svg>
+
+  <!-- Top bar: title left, expiry pill centre, logo right -->
   <header class="gallery-topbar">
     <h1 class="gallery-title">The Gallery</h1>
+
+    <!-- Expiry pill — shows hours, then minutes, then seconds (gallery.js) -->
+    <div class="gallery-expiry-badge" id="galleryExpiryBadge" hidden>
+      <span id="galleryExpiryText"></span>
+    </div>
+
     <img
       class="gallery-logo"
       src="../assets/designs/Logo_White.png"
@@ -44,23 +59,24 @@
     <!-- Horizontal scroll-snap carousel — slides injected by gallery.js -->
     <div class="gallery-carousel" id="galleryCarousel"></div>
 
-    <!-- Expiry note — floated above filmstrip -->
-    <div class="gallery-expiry-badge" id="galleryExpiryBadge" hidden>
-      ⏱ <span id="galleryExpiryText"></span>
-    </div>
-
     <!-- Loading state -->
     <div id="galleryLoading" class="gallery-status">
-      <div class="gallery-loading-spinner"></div>
-      <span>Loading your gallery…</span>
+      <!-- Same loading reveal as the kiosk: outlined logo filling in left → right (gallery.js sets --gl-p) -->
+      <div class="gallery-logo-loader" id="galleryLogoLoader">
+        <img class="gl-base" src="../assets/designs/Logo_White.png" alt="" draggable="false"
+             onerror="this.parentNode.classList.add('gl-text')">
+        <img class="gl-fill" src="../assets/designs/Logo_White.png" alt="" draggable="false"
+             onerror="this.parentNode.classList.add('gl-text')">
+      </div>
+      <span class="gallery-sr-only">Loading your gallery…</span>
     </div>
 
     <!-- Expired state — shown once 72 hours have passed since the session was taken -->
     <div id="galleryExpired" class="gallery-not-found" hidden>
       <span class="gallery-not-found-icon">⏳</span>
-      <p class="gallery-not-found-title">This gallery has expired.</p>
+      <p class="gallery-not-found-title">Gallery Expired</p>
       <p class="gallery-not-found-body">
-        Galleries are only available for 72 hours after your session.
+        Photos and Video are only available for 72 hours after your session.
       </p>
     </div>
 
