@@ -110,19 +110,21 @@ body {
   min-height: 0;
 }
 
-/* ── Carousel track — horizontal scroll snap ──────────────────────────────── */
+/* ── Carousel track — slides via transform (gallery.js drives the swipe) ──────
+   The wrap clips; the track itself moves. While a finger is down gallery.js adds .is-dragging (no
+   transition, the track follows the finger); on release the transition below eases the track out to
+   the settled slide. */
 .gallery-carousel {
   display: flex;
   height: 100%;
-  /* scroll snap for swipe navigation */
-  overflow-x: auto;
-  overflow-y: hidden;
-  scroll-snap-type: x mandatory;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-  scroll-behavior: smooth;
+  overflow: visible;
+  touch-action: pan-y;               /* horizontal drags belong to the swipe handler */
+  -webkit-user-select: none;
+          user-select: none;
+  will-change: transform;
+  transition: transform 0.38s cubic-bezier(0.22, 0.61, 0.36, 1);   /* ease-out */
 }
-.gallery-carousel::-webkit-scrollbar { display: none; }
+.gallery-carousel.is-dragging { transition: none; }
 
 /* ── Individual slide ─────────────────────────────────────────────────────── */
 /* The media sits in a padded box (side gutters leave room for the download button and the nav arrows), so a photo
@@ -134,7 +136,6 @@ body {
   height: 100%;
   min-width: 0;
   min-height: 0;
-  scroll-snap-align: start;
   position: relative;
   display: flex;
   align-items: center;
@@ -155,6 +156,32 @@ body {
   width: auto;
   height: auto;
   object-fit: contain;
+}
+
+/* Individual photos: full width of the slide (no side gutters). The strip keeps its gutters. */
+.gallery-slide.gallery-slide--photo { padding-left: 0; padding-right: 0; }
+.gallery-slide.gallery-slide--photo img {
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.gallery-slide img { -webkit-user-drag: none; }
+
+/* Video strip: no play button, no controls, no tap-to-show-controls. It just autoplays in a loop
+   (gallery.js sets autoplay / loop / muted / playsinline and removes the controls attribute). */
+.gallery-slide video { pointer-events: none; }
+.gallery-slide video::-webkit-media-controls,
+.gallery-slide video::-webkit-media-controls-enclosure,
+.gallery-slide video::-webkit-media-controls-panel,
+.gallery-slide video::-webkit-media-controls-overlay-play-button,
+.gallery-slide video::-webkit-media-controls-start-playback-button {
+  display: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  -webkit-appearance: none;
 }
 
 /* The video is wrapped in an <a> (long-press → "Save Video"). A bare inline <a> has no height, so the video's
@@ -210,6 +237,10 @@ body {
   transition: background 0.14s ease, transform 0.1s ease, opacity 0.15s ease;
   flex-shrink: 0;
 }
+
+/* One button, fixed over the carousel (a child of .gallery-carousel-wrap, not of a slide), so it stays
+   put while slides swipe. Same top / right offsets as before. */
+.gallery-slide-download[hidden] { display: none; }
 
 .gallery-slide-download:hover:not(:disabled) {
   background: #f0cf45;
@@ -272,41 +303,6 @@ body {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: rgba(255,255,255,0.5);
-}
-
-/* ── Nav arrows — left / right sides ─────────────────────────────────────── */
-.gallery-nav-arrow {
-  position: absolute;
-  /* 50% of the wrap + half the topbar bleed (52px/2) centres arrows
-     within the visible media area below the gradient topbar */
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 30;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  border: none;
-  background: rgba(255,255,255,0.1);
-  color: rgba(255,255,255,0.7);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  transition: background 0.15s ease, opacity 0.15s ease;
-}
-
-.gallery-nav-arrow:hover { background: rgba(255,255,255,0.18); }
-.gallery-nav-arrow:active { background: rgba(255,255,255,0.25); }
-.gallery-nav-arrow[hidden] { display: none; }
-
-.gallery-nav-prev { left: 10px; }
-.gallery-nav-next { right: 10px; }
-
-.gallery-nav-arrow svg {
-  width: 18px;
-  height: 18px;
 }
 
 /* ── Filmstrip thumbnails ─────────────────────────────────────────────────── */
@@ -579,12 +575,11 @@ body {
   .gallery-filmstrip { gap: 6px; padding: 8px 12px 12px; }
   .gallery-slide-download { width: 40px; height: 40px; top: 10px; right: 12px; }
   .gallery-slide { padding: 10px 56px 14px; }
-  .gallery-nav-arrow { width: 34px; height: 34px; }
 }
 
 /* ── Reduced motion ───────────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   .gallery-dl-spinner,
   .gallery-loading-spinner { animation: none; }
-  .gallery-carousel        { scroll-behavior: auto; }
+  .gallery-carousel        { transition: none; }
 }

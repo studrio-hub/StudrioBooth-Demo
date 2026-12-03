@@ -42,21 +42,8 @@
   <!-- Carousel wrapper — fills the viewport between topbar and filmstrip -->
   <div class="gallery-carousel-wrap">
 
-    <!-- Left / right nav arrows -->
-    <button class="gallery-nav-arrow gallery-nav-prev" id="galleryNavPrev" hidden aria-label="Previous">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-           stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M15 18l-6-6 6-6"/>
-      </svg>
-    </button>
-    <button class="gallery-nav-arrow gallery-nav-next" id="galleryNavNext" hidden aria-label="Next">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-           stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M9 18l6-6-6-6"/>
-      </svg>
-    </button>
-
-    <!-- Horizontal scroll-snap carousel — slides injected by gallery.js -->
+    <!-- Swipe carousel (drag + ease-out slide) — slides injected by gallery.js.
+         The single fixed download button is also injected by gallery.js, as a sibling of this track. -->
     <div class="gallery-carousel" id="galleryCarousel"></div>
 
     <!-- Loading state -->

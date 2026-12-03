@@ -6,7 +6,8 @@
  *   2. Individual photos × up to 4          → label "Photo 1" … "Photo 4"
  *   3. Stitched video (finalStripVideoUrl)  → label "Video"
  *
- * Each item has a prominent download button (top-right corner).
+ * One download button (top-right corner) sits fixed over the carousel — it does not move when
+ * slides swipe — and always downloads the item currently on screen.
  *
  * Download behavior — identical on every platform, no UA branching:
  *   fetch the file → get a blob → hand it to saveBlob(), which prefers the
@@ -16,8 +17,10 @@
  *   files). Web Share is what gives iOS a genuine native "Save Image" /
  *   "Save Video" action — no new tab, no long-press, no custom hint sheet.
  *
- * Carousel: horizontal scroll-snap + arrow buttons + filmstrip thumbnails.
- * Swipe works natively via CSS scroll-snap; arrows call scrollTo().
+ * Carousel: pointer-drag swipe + filmstrip thumbnails (no arrow buttons). The track slides with a
+ * CSS transform and an ease-out transition; keyboard left/right arrows also work on desktop.
+ * Individual photos are shown full width; the video strip autoplays in a silent loop with no
+ * controls or play button.
  *
  * URL format: https://studrio.cc/g/#<sessionId>
  *
@@ -47,8 +50,7 @@
     toast:       $("galleryToast"),
     carousel:    $("galleryCarousel"),
     filmstrip:   $("galleryFilmstrip"),
-    navPrev:     $("galleryNavPrev"),
-    navNext:     $("galleryNavNext"),
+    wrap:        document.querySelector(".gallery-carousel-wrap"),
     footer:      document.querySelector(".gallery-footer")
   };
 
@@ -57,6 +59,7 @@
   let _loadTimer = null;
   let _items   = [];   // { type, url, label, mimeExt }
   let _current = 0;
+  let _dlBtn  = null;   // the one fixed download button (created in render())
 
   // ── Expiry ────────────────────────────────────────────────────────────────
   const EXPIRY_MS = 72 * 60 * 60 * 1000;
@@ -276,11 +279,11 @@
   }
 
   // ── Download button HTML ──────────────────────────────────────────────────
-  function _makeDownloadBtn(item) {
+  function _makeDownloadBtn() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "gallery-slide-download";
-    btn.setAttribute("aria-label", `Download ${item.label}`);
+    btn.setAttribute("aria-label", "Download");
     btn.innerHTML = `
       <svg class="gallery-dl-icon" viewBox="0 0 24 24" fill="none"
            stroke="currentColor" stroke-width="2.5"
@@ -289,7 +292,10 @@
         <path d="M5 21h14"/>
       </svg>
       <div class="gallery-dl-spinner" style="display:none;"></div>`;
-    btn.addEventListener("click", () => downloadItem(item, btn));
+    btn.addEventListener("click", () => {
+      const it = _items[_current];
+      if (it) downloadItem(it, btn);
+    });
     return btn;
   }
 
@@ -297,6 +303,7 @@
   function _buildSlide(item, index, total) {
     const slide = document.createElement("div");
     slide.className = "gallery-slide";
+    if (item.kind) slide.classList.add("gallery-slide--" + item.kind);
     slide.dataset.index = index;
 
     // Media element
@@ -311,7 +318,15 @@
       mediaEl.muted = true;
       mediaEl.playsInline = true;
       mediaEl.setAttribute("playsinline", "");
-      mediaEl.setAttribute("controls", ""); // native controls so user can scrub
+      // No native controls / play button: the clip autoplays as a silent, continuous loop.
+      mediaEl.controls = false;
+      mediaEl.removeAttribute("controls");
+      mediaEl.autoplay = true;
+      mediaEl.disablePictureInPicture = true;
+      mediaEl.disableRemotePlayback = true;
+      mediaEl.setAttribute("controlsList", "nodownload nofullscreen noremoteplayback");
+      // Poster = the strip image (already cached from slide 1), so the slide isn't blank mid-swipe.
+      if (item.posterUrl) mediaEl.poster = item.posterUrl;
 
       /*
        * Minor Fix — video long-press only showed a preview, no save option:
@@ -331,6 +346,7 @@
       videoLink.target = "_blank";
       videoLink.rel = "noopener";
       videoLink.className = "gallery-slide-media-link";
+      videoLink.draggable = false;
       videoLink.addEventListener("click", (e) => e.preventDefault());
       videoLink.appendChild(mediaEl);
       slide.appendChild(videoLink);
@@ -341,6 +357,7 @@
       mediaEl.setAttribute("data-src", item.url);
       mediaEl.decoding = "async";
       mediaEl.alt = item.label;
+      mediaEl.draggable = false;
       slide.appendChild(mediaEl);
     }
 
@@ -349,9 +366,6 @@
     counter.className = "gallery-slide-counter";
     counter.textContent = `${index + 1} / ${total}`;
     slide.appendChild(counter);
-
-    // Download button
-    slide.appendChild(_makeDownloadBtn(item));
 
     // Bottom label bar
     const labelBar = document.createElement("div");
@@ -466,9 +480,8 @@
     if (!els.carousel) return;
     _current = Math.max(0, Math.min(index, _items.length - 1));
 
-    // Scroll carousel to the target slide
-    const slideWidth = els.carousel.clientWidth;
-    els.carousel.scrollTo({ left: _current * slideWidth, behavior: "smooth" });
+    // Slide the track to the target (ease-out transition, see gallery.css)
+    _setTrack(0, true);
 
     _syncUI();
   }
@@ -487,9 +500,8 @@
       activeThumb.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
     }
 
-    // Arrow visibility
-    if (els.navPrev) els.navPrev.hidden = _current === 0;
-    if (els.navNext) els.navNext.hidden = _current === _items.length - 1;
+    // The single fixed download button always describes the current item
+    if (_dlBtn && _items[_current]) _dlBtn.setAttribute("aria-label", `Download ${_items[_current].label}`);
 
     // Pause all videos except the one on the current slide; play it if ready
     document.querySelectorAll(".gallery-slide video[src]").forEach((v) => {
@@ -502,16 +514,104 @@
     });
   }
 
-  // Track slide index from native scroll (swipe)
-  function _onCarouselScroll() {
+  // ── Swipe / slide movement ────────────────────────────────────────────────
+  // The track follows the finger 1:1 while dragging (no transition), then on release it eases out to
+  // the next / previous / same slide (CSS transition on .gallery-carousel, off while .is-dragging).
+  const SWIPE_LOCK_PX   = 8;      // movement before we decide horizontal vs vertical
+  const SWIPE_DIST_FRAC = 0.18;   // fraction of the width that commits a swipe
+  const SWIPE_VELOCITY  = 0.35;   // px per ms flick that commits a swipe
+  const EDGE_RESISTANCE = 0.3;    // rubber-band at the first / last slide
+  let _drag = null;
+  let _swipeWired = false;
+
+  function _setTrack(dx, animate) {
     if (!els.carousel) return;
-    const slideWidth = els.carousel.clientWidth;
-    if (!slideWidth) return;
-    const idx = Math.round(els.carousel.scrollLeft / slideWidth);
-    if (idx !== _current) {
-      _current = idx;
+    els.carousel.classList.toggle("is-dragging", !animate);
+    els.carousel.style.transform = `translate3d(calc(${-_current * 100}% + ${dx}px), 0, 0)`;
+  }
+
+  // No controls on the video, so a tap restarts it if the browser refused to autoplay.
+  function _resumeVideo() {
+    if (!els.carousel) return;
+    const v = els.carousel.querySelector(`.gallery-slide[data-index="${_current}"] video[src]`);
+    if (v && v.paused) v.play().catch(() => {});
+  }
+
+  function _wireSwipe() {
+    if (_swipeWired || !els.carousel) return;
+    _swipeWired = true;
+    const el = els.carousel;
+
+    el.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (!_items.length) return;
+      _drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY,
+                lastX: e.clientX, lastT: e.timeStamp, vx: 0, dx: 0, locked: false };
+    });
+
+    el.addEventListener("pointermove", (e) => {
+      if (!_drag || e.pointerId !== _drag.id) return;
+
+      if (!_drag.locked) {
+        const rawDx = e.clientX - _drag.x0;
+        const rawDy = e.clientY - _drag.y0;
+        if (Math.abs(rawDx) < SWIPE_LOCK_PX && Math.abs(rawDy) < SWIPE_LOCK_PX) return;
+        if (Math.abs(rawDy) > Math.abs(rawDx)) { _drag = null; return; }   // vertical gesture: not ours
+        _drag.locked = true;
+        _drag.x0 = e.clientX;            // start from here so the track doesn't jump by the lock distance
+        _drag.lastX = e.clientX;
+        _drag.lastT = e.timeStamp;
+        try { el.setPointerCapture(e.pointerId); } catch (err) {}
+        return;
+      }
+
+      let dx = e.clientX - _drag.x0;
+      const dt = e.timeStamp - _drag.lastT;
+      if (dt > 0) _drag.vx = 0.6 * _drag.vx + 0.4 * ((e.clientX - _drag.lastX) / dt);
+      _drag.lastX = e.clientX;
+      _drag.lastT = e.timeStamp;
+      _drag.dx = dx;
+
+      const pastStart = _current === 0 && dx > 0;
+      const pastEnd   = _current === _items.length - 1 && dx < 0;
+      if (pastStart || pastEnd) dx *= EDGE_RESISTANCE;
+      _setTrack(dx, false);
+    });
+
+    const end = (e) => {
+      if (!_drag || e.pointerId !== _drag.id) return;
+      const d = _drag;
+      _drag = null;
+
+      if (!d.locked) {                    // a tap, not a swipe
+        if (e.type === "pointerup") _resumeVideo();
+        return;
+      }
+      try { el.releasePointerCapture(e.pointerId); } catch (err) {}
+
+      let dir = 0;
+      if (e.type === "pointerup") {
+        if (e.timeStamp - d.lastT > 80) d.vx = 0;        // finger rested before lifting: no flick
+        const w = el.clientWidth || 1;
+        if (Math.abs(d.vx) > SWIPE_VELOCITY)              dir = d.vx < 0 ? 1 : -1;
+        else if (Math.abs(d.dx) > w * SWIPE_DIST_FRAC)    dir = d.dx < 0 ? 1 : -1;
+      }
+      _current = Math.max(0, Math.min(_current + dir, _items.length - 1));
+      _setTrack(0, true);                 // ease-out to the settled slide
       _syncUI();
-    }
+    };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+
+    // Stop the browser's native image / link drag ghost from hijacking a mouse drag.
+    el.addEventListener("dragstart", (e) => e.preventDefault());
+
+    // Desktop has no arrow buttons any more: left / right keys move between items.
+    document.addEventListener("keydown", (e) => {
+      if (!_items.length) return;
+      if (e.key === "ArrowLeft")       goTo(_current - 1);
+      else if (e.key === "ArrowRight") goTo(_current + 1);
+    });
   }
 
   // ── Render from session data ──────────────────────────────────────────────
@@ -528,6 +628,7 @@
         type:    "image",
         url:     data.finalStripUrl,
         thumbUrl: data.stripThumbUrl || null,
+        kind:    "strip",
         label:   "Photo Strip",
         mimeExt: extOf(data.finalStripUrl, "jpg")
       });
@@ -545,6 +646,7 @@
         type:    "image",
         url,
         thumbUrl: rawThumbs[i] || null,
+        kind:    "photo",
         label:   `Photo ${photoNo}`,
         mimeExt: extOf(url, "jpg")
       });
@@ -558,6 +660,7 @@
         // the poster costs no extra download and the video slot is never black
         // while the clip starts loading.
         posterUrl: data.finalStripUrl || null,
+        kind:    "video",
         label:   "Video",
         mimeExt: extOf(data.finalStripVideoUrl, "webm")
       });
@@ -589,21 +692,16 @@
       els.filmstrip.appendChild(thumb);
     });
 
-    // Arrow buttons — wire once, guard against double-wiring
-    if (els.navPrev && !els.navPrev._wired) {
-      els.navPrev._wired = true;
-      els.navPrev.addEventListener("click", () => goTo(_current - 1));
+    // Single fixed download button — a sibling of the sliding track, so it never moves with a swipe
+    if (!_dlBtn && els.wrap) {
+      _dlBtn = _makeDownloadBtn();
+      els.wrap.appendChild(_dlBtn);
     }
-    if (els.navNext && !els.navNext._wired) {
-      els.navNext._wired = true;
-      els.navNext.addEventListener("click", () => goTo(_current + 1));
-    }
+    if (_dlBtn) _dlBtn.hidden = false;
 
-    // Native scroll → sync UI
-    if (els.carousel && !els.carousel._wired) {
-      els.carousel._wired = true;
-      els.carousel.addEventListener("scroll", _onCarouselScroll, { passive: true });
-    }
+    // Swipe + keyboard — wired once
+    _wireSwipe();
+    _setTrack(0, false);
 
     // Initial state: load the first slide right away (no debounce)
     _loadNear();
@@ -634,8 +732,8 @@
     document.querySelectorAll(".gallery-slide video").forEach((v) => { try { v.pause(); } catch (e) {} });
     if (els.carousel)   els.carousel.innerHTML = "";
     if (els.filmstrip)  els.filmstrip.innerHTML = "";
-    if (els.navPrev)    els.navPrev.hidden = true;
-    if (els.navNext)    els.navNext.hidden = true;
+    if (_dlBtn)         _dlBtn.hidden = true;
+    _items = [];
     if (els.expiryBadge) els.expiryBadge.hidden = true;
     _stopLoader();
     if (els.loading)    els.loading.hidden = true;
