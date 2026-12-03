@@ -517,6 +517,7 @@
   // ── Swipe / slide movement ────────────────────────────────────────────────
   // The track follows the finger 1:1 while dragging (no transition), then on release it eases out to
   // the next / previous / same slide (CSS transition on .gallery-carousel, off while .is-dragging).
+  // Slides also fade in / out with the same ease-out curve (opacity, see _setFade).
   const SWIPE_LOCK_PX   = 8;      // movement before we decide horizontal vs vertical
   const SWIPE_DIST_FRAC = 0.18;   // fraction of the width that commits a swipe
   const SWIPE_VELOCITY  = 0.35;   // px per ms flick that commits a swipe
@@ -528,6 +529,19 @@
     if (!els.carousel) return;
     els.carousel.classList.toggle("is-dragging", !animate);
     els.carousel.style.transform = `translate3d(calc(${-_current * 100}% + ${dx}px), 0, 0)`;
+    _setFade(dx);
+  }
+
+  // Fade: a slide is fully visible when centred and fades out as it moves away; its neighbour fades in.
+  // While dragging this follows the finger; on release the CSS opacity transition (ease-out) finishes it.
+  function _setFade(dx) {
+    if (!els.carousel) return;
+    const w = els.carousel.clientWidth || 1;
+    const pos = _current - dx / w;               // fractional slide position under the viewport
+    const slides = els.carousel.children;
+    for (let i = 0; i < slides.length; i++) {
+      slides[i].style.opacity = String(Math.max(0, Math.min(1, 1 - Math.abs(i - pos))));
+    }
   }
 
   // No controls on the video, so a tap restarts it if the browser refused to autoplay.
@@ -602,6 +616,11 @@
     };
     el.addEventListener("pointerup", end);
     el.addEventListener("pointercancel", end);
+
+    // Once a horizontal swipe is ours, stop the browser from also panning / back-navigating on it.
+    el.addEventListener("touchmove", (e) => {
+      if (_drag && _drag.locked && e.cancelable) e.preventDefault();
+    }, { passive: false });
 
     // Stop the browser's native image / link drag ghost from hijacking a mouse drag.
     el.addEventListener("dragstart", (e) => e.preventDefault());

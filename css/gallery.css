@@ -35,7 +35,7 @@
 
 /* ── Reset ────────────────────────────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; overscroll-behavior-x: none; }
 
 body {
   background: var(--bg);
@@ -124,13 +124,24 @@ body {
   will-change: transform;
   transition: transform 0.38s cubic-bezier(0.22, 0.61, 0.36, 1);   /* ease-out */
 }
-.gallery-carousel.is-dragging { transition: none; }
+.gallery-carousel.is-dragging,
+.gallery-carousel.is-dragging .gallery-slide { transition: none; }
+
+/* Every touch target inside the carousel: only vertical native panning, so a horizontal drag (in
+   either direction) always reaches the swipe handler. The slides are overflow:hidden, i.e. scroll
+   containers, so the track's own touch-action does not reach the photo / video under the finger. */
+.gallery-carousel-wrap,
+.gallery-carousel,
+.gallery-slide,
+.gallery-slide * { touch-action: pan-y; }
 
 /* ── Individual slide ─────────────────────────────────────────────────────── */
 /* The media sits in a padded box (side gutters leave room for the download button and the nav arrows), so a photo
    strip or video strip can never run under the button, the arrows or the filmstrip, and can never be taller or
    wider than the slide. */
 .gallery-slide {
+  opacity: 1;                        /* gallery.js sets the real value: fades with the swipe */
+  transition: opacity 0.38s cubic-bezier(0.22, 0.61, 0.36, 1);   /* ease-out, same curve as the slide */
   flex: 0 0 100%;
   width: 100%;
   height: 100%;
@@ -581,5 +592,6 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .gallery-dl-spinner,
   .gallery-loading-spinner { animation: none; }
-  .gallery-carousel        { transition: none; }
+  .gallery-carousel,
+  .gallery-slide           { transition: none; }
 }
