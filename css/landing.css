@@ -1,0 +1,159 @@
+@font-face{font-family:Neulis;src:url(../assets/fonts/Neulis-Medium.woff2);font-weight:500}
+@font-face{font-family:Neulis;src:url(../assets/fonts/Neulis-Bold.woff2);font-weight:700 800}
+@font-face{font-family:Clash;src:url(../assets/fonts/ClashGrotesk-Regular.woff2);font-weight:400}
+@font-face{font-family:Clash;src:url(../assets/fonts/ClashGrotesk-Semibold.woff2);font-weight:600 800}
+:root{--white:#fff;--ink:#241f1a;--yellow:#ffe465;--soft:#f2f2f3;--blue:#73c5ff;--sky:#dff1ff}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;scroll-padding-top:90px}
+body{font-family:Clash,system-ui,sans-serif;background:var(--white);color:var(--ink);line-height:1.45;overflow-x:hidden}
+img{max-width:100%;display:block}a{color:inherit;text-decoration:none}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.wrap{width:min(1100px,100% - 32px);margin:auto}
+h1,h2,h3,.price{font-family:Neulis,Clash,system-ui,sans-serif;line-height:1.08}
+h2{font-size:clamp(2.1rem,6vw,3.8rem);text-align:center;margin-bottom:40px}
+h3{font-size:1.35rem}
+header{position:fixed;inset:12px 0 auto;z-index:5}
+nav{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between;background:var(--white);border-radius:24px;padding:10px 22px;box-shadow:0 6px 20px #241f1a1a}
+.logo{font:800 1.5rem Neulis,sans-serif}.logo img{height:34px}
+.links{display:flex;gap:18px;flex-wrap:wrap;font-weight:400}
+.btn{display:inline-block;border:2px solid var(--ink);border-radius:99px;padding:9px 22px;background:transparent;color:var(--ink);font:600 1rem Clash,system-ui,sans-serif;cursor:pointer}
+.btn.fill{background:var(--yellow);border-color:var(--yellow)}.btn:hover{background:var(--soft)}
+section{padding:64px 0;position:relative}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:20px}
+.card{border-radius:28px;background:#fff;padding:26px;text-align:center;box-shadow:0 8px 24px #241f1a12}
+.blue{background:var(--sky)}.yellow{background:var(--soft)}
+.why{grid-template-columns:repeat(4,1fr);gap:0}
+.why .card{text-align:left;min-height:290px;display:flex;flex-direction:column;justify-content:space-between;rotate:-5deg;margin:0 -4px}
+.why .card:nth-child(even){rotate:4deg;translate:0 -16px}
+.why .card:nth-child(1){background:var(--blue)}.why .card:nth-child(2){background:var(--yellow)}
+.why .card:nth-child(3){background:var(--sky)}.why .card:nth-child(4){background:var(--soft)}
+.num{align-self:flex-start;background:#fff;border-radius:99px;padding:2px 12px;font-weight:600}
+.why h3{font-size:1.7rem;margin:14px 0}
+.steps{list-style:none}
+.steps img{width:100%;border-radius:24px;box-shadow:0 8px 24px #241f1a1f}
+.swipe-dots{display:none}
+#contact{background:var(--soft);border-radius:44px 44px 0 0;text-align:center}
+.social{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:20px}
+/* Hero */
+#ads{background:var(--white);padding:110px 0 40px}
+.slider{overflow:hidden}.track{display:flex;transition:transform .7s cubic-bezier(.3,1.15,.5,1)}
+.slide{flex:0 0 100%;display:grid;grid-template-columns:1.1fr 1fr;align-items:center;gap:24px;padding:24px 8px;min-height:440px}
+.slide h1{font-size:clamp(2.3rem,5.4vw,4.4rem);margin-bottom:24px}
+.art{display:flex;justify-content:center;align-items:center;height:380px}
+.art img{max-height:100%;max-width:55%;object-fit:contain;filter:drop-shadow(0 10px 16px #0002);rotate:-6deg}
+.art img+img{margin-left:-24px;rotate:5deg}
+.art img:only-child{max-width:100%;rotate:-3deg}
+/* Straight moving line */
+.band{background:var(--yellow);overflow:hidden;white-space:nowrap;padding:14px 0;font:400 1.15rem Neulis,Clash,sans-serif}
+.band div{display:inline-block;animation:run 24s linear infinite}.band span,.band i{display:inline-block;padding:0 28px;font-style:normal}
+/* Price list */
+.plist{display:grid;grid-template-columns:1fr 1fr;gap:28px 56px;padding:12px 0 36px}
+.head,.plist.line{border-top:2px solid #c9c6bd;padding-top:32px}
+.head{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:16px}.head h3{font-size:2rem}
+.item{display:flex;flex-direction:column;justify-content:flex-end}
+.show{height:340px;display:flex;justify-content:center;align-items:center;gap:16px;margin-bottom:20px}
+.show img{max-height:100%;min-width:0;object-fit:contain;filter:drop-shadow(0 2px 8px #0002);}
+.stack{gap:0}.stack img{max-height:70%;max-width:40%;margin-left:-20%;position:relative}
+.stack img:nth-child(1){margin-left:0;top:-45px}.stack img:nth-child(2){top:-15px}.stack img:nth-child(3){top:15px}.stack img:nth-child(4){top:45px}
+.mega{overflow:hidden;align-items:flex-start;-webkit-mask-image:linear-gradient(#000 80%,transparent);mask-image:linear-gradient(#000 80%,transparent)}
+.show.mega img{max-height:none;width:220px}
+.info{display:grid;grid-template-columns:1fr auto;gap:4px 16px;align-items:start}
+.info small{font-size:.7em}.info strong{font:800 2.3rem/1 Neulis,sans-serif}.info p{grid-column:1/-1;font-size:1.1rem}
+/* Carousel indicators: the active one stretches and fills while it waits */
+.dots,.swipe-dots{justify-content:center;gap:8px;margin:14px 0}.dots{display:flex}
+.dot{width:13px;height:13px;border-radius:99px;border:2px solid var(--ink);background:none;cursor:pointer;overflow:hidden;transition:width .4s cubic-bezier(.3,1.6,.5,1),background .3s,scale .2s}
+.dot:hover{scale:1.3}.dot[aria-current=true]{width:40px}
+.swipe-dots .dot[aria-current=true]{background:var(--yellow);animation:pulse .5s}
+.dots .dot[aria-current=true]::after{content:"";display:block;height:100%;background:var(--yellow)}
+.dots .dot.running::after{animation:fill 5s linear both}
+/* Motion */
+.drop{animation:drop .6s both}.links a{background:linear-gradient(var(--blue),var(--blue)) 0 100%/0 3px no-repeat;transition:background-size .3s}
+.links a:hover,.links a:focus-visible{background-size:100% 3px}
+.btn{transition:translate .2s,scale .15s,background .2s}.btn:hover{translate:0 -3px}.btn:active{scale:.94}
+.why .card,.steps img{transition:scale .25s}.why .card:hover,.steps li:hover img{scale:1.04}
+.js .reveal:not(.in){opacity:0}.reveal.in{animation:rise .7s var(--d,0s) backwards}
+@keyframes rise{from{opacity:0;transform:translateY(34px)}}
+@keyframes pop{from{opacity:0;transform:scale(.8) rotate(4deg)}}
+@keyframes drop{from{opacity:0;transform:translateY(-100%)}}
+@keyframes run{to{transform:translateX(-50%)}}
+@keyframes fill{from{width:0}}
+@keyframes pulse{50%{scale:1.25}}
+@keyframes wiggle{25%{transform:rotate(-6deg)}75%{transform:rotate(6deg)}}
+/* Neulis Alt for the feature card titles */
+@font-face{font-family:'Neulis Alt';src:local('Neulis Alt Bold'),local('Neulis Alt'),url(../assets/fonts/NeulisAlt-Bold.woff2) format('woff2');font-weight:700}
+.why h3{font-family:'Neulis Alt',Neulis,Clash,sans-serif}
+#features{background:var(--soft)}.why .card:nth-child(4){background:#fff}
+.logo img{height:38px;width:auto}
+/* Price list: three print options in a row, tight title and details */
+.plist{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.plist.line{grid-template-columns:minmax(0,520px);justify-content:center}
+.info{gap:2px 16px;line-height:1.15;align-content:start}
+.info h3{grid-column:1;line-height:1.1}
+.info strong{grid-column:2;grid-row:1/span 2}
+.info p{grid-column:1;font-family:Neulis,Clash,sans-serif;font-weight:500;font-size:1.05rem;line-height:1.25}
+.info p b{font-weight:700}
+/* How it works: one card in focus, neighbours peeking, at every screen size */
+.carousel{--w:min(460px,80vw);display:flex;gap:20px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:12px calc(50% - var(--w)/2);cursor:pointer}
+.carousel>li{flex:0 0 var(--w);scroll-snap-align:center}
+.swipe-dots.always{display:flex}
+@media(max-width:800px){
+  section{padding:48px 0}#ads{padding:130px 0 24px}
+  .slide{grid-template-columns:1fr;text-align:center}.art{height:270px}
+  .why{grid-template-columns:1fr;gap:14px}.why .card{min-height:200px;rotate:-2deg}.why .card:nth-child(even){rotate:2deg;translate:0}
+    .swipe{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:16px;padding:8px 9% 16px;margin:0 -16px;scrollbar-width:none;align-items:stretch}
+  .swipe>*{flex:0 0 100%;scroll-snap-align:center}
+  .plist .item{background:#fff;border-radius:28px;padding:20px;box-shadow:0 8px 24px #241f1a14}
+  .plist.line{border:0;padding-top:8px}.show{height:280px}.show.mega img{width:180px}
+  .info strong{font-size:1.9rem}.info p{font-size:1rem}
+  .swipe-dots{display:flex}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* Full-width header with a smaller, still logo */
+header{inset:0 0 auto}
+header nav{border-radius:0;box-shadow:none;border-bottom:1px solid #e2e2e2;padding:10px max(16px,calc(50% - 550px))}
+.logo img{height:26px}.logo{-webkit-tap-highlight-color:transparent}
+/* Price list: Clash Grotesk details, no hover or press effects */
+.info p{font-family:Clash,Neulis,system-ui,sans-serif;font-weight:400}.info p b{font-weight:600}
+#prices *{-webkit-tap-highlight-color:transparent}
+#prices .dot:hover{scale:1}
+/* How It Works cards */
+.steps img{box-shadow:none;border:1px solid #d4d4d4}
+/* Contact: one row on a yellow background */
+#contact{background:var(--yellow)}
+#contact .wrap{display:flex;align-items:center;justify-content:space-between;gap:20px}
+#contact h2{margin:0;font-size:2.2rem;white-space:nowrap}
+#contact .social{margin:0;flex-wrap:nowrap}
+@media(max-width:800px){
+  #contact .wrap{flex-direction:column;gap:14px}
+  #contact .social{gap:8px}#contact .btn{padding:8px 14px}
+}
+
+/* Hero: slides sit on top of each other and cross-fade through a blur */
+.track{display:grid;transition:none}
+.slide{grid-area:1/1;opacity:0;filter:blur(16px);visibility:hidden;transition:opacity .7s ease,filter .7s ease,visibility 0s .7s}
+.slide.active{opacity:1;filter:blur(0);visibility:visible;transition:opacity .7s ease,filter .7s ease,visibility 0s}
+/* How It Works: cards soften and fade away at both edges instead of being cut off */
+#guide .wrap{position:relative}
+.carousel{-webkit-mask-image:linear-gradient(90deg,transparent,#000 16%,#000 84%,transparent);mask-image:linear-gradient(90deg,transparent,#000 16%,#000 84%,transparent)}
+.blur-box{position:relative}
+.blur-box::before,.blur-box::after{content:"";position:absolute;top:0;bottom:0;width:14%;z-index:1;pointer-events:none;
+  -webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px)}
+.blur-box::before{left:0;-webkit-mask-image:linear-gradient(90deg,#000 40%,transparent);mask-image:linear-gradient(90deg,#000 40%,transparent)}
+.blur-box::after{right:0;-webkit-mask-image:linear-gradient(270deg,#000 40%,transparent);mask-image:linear-gradient(270deg,#000 40%,transparent)}
+@media(max-width:600px){
+  .carousel{-webkit-mask-image:linear-gradient(90deg,transparent,#000 9%,#000 91%,transparent);mask-image:linear-gradient(90deg,transparent,#000 9%,#000 91%,transparent)}
+  .blur-box::before,.blur-box::after{width:8%}
+}
+/* Hero: every element blurs out, then the next ones blur in, one after another */
+.slide,.slide.active{opacity:1;filter:none}
+.slide{transition:visibility 0s 1s}.slide.active{transition:visibility 0s}
+.slide .copy>*,.slide .art img{opacity:0;filter:blur(16px);transition:opacity .5s ease var(--out,0s),filter .5s ease var(--out,0s),translate .2s,scale .15s,background .2s}
+.slide.active .copy>*,.slide.active .art img{opacity:1;filter:blur(0);transition-delay:var(--in,0s),var(--in,0s),0s,0s,0s}
+.slide .art img{filter:blur(16px) drop-shadow(0 10px 16px #0002)}
+.slide.active .art img{filter:blur(0) drop-shadow(0 10px 16px #0002)}
+.copy>:nth-child(1){--out:0s;--in:.45s}
+.copy>:nth-child(2){--out:.08s;--in:.6s}
+.copy>:nth-child(3){--out:.16s;--in:.72s}
+.art img:nth-child(1){--out:.24s;--in:.84s}
+.art img:nth-child(2){--out:.32s;--in:.98s}
