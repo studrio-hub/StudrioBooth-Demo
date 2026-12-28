@@ -150,8 +150,10 @@ header nav{border-radius:0;box-shadow:none;border-bottom:1px solid #e2e2e2;paddi
 .slide{transition:visibility 0s 1s}.slide.active{transition:visibility 0s}
 .slide .copy>*,.slide .art img{opacity:0;filter:blur(16px);transition:opacity .5s ease var(--out,0s),filter .5s ease var(--out,0s),translate .2s,scale .15s,background .2s}
 .slide.active .copy>*,.slide.active .art img{opacity:1;filter:blur(0);transition-delay:var(--in,0s),var(--in,0s),0s,0s,0s}
-.slide .art img{filter:blur(16px) drop-shadow(0 10px 16px #0002)}
-.slide.active .art img{filter:blur(0) drop-shadow(0 10px 16px #0002)}
+.slide .art img{filter:blur(16px)}
+/* No filter left on a resting image: iPhone browsers can paint a filtered image as a blank white box */
+.slide.active .art img{filter:none}
+.art img[src$="_Frame.png"]{box-shadow:0 10px 24px #0002}
 .copy>:nth-child(1){--out:0s;--in:.45s}
 .copy>:nth-child(2){--out:.08s;--in:.6s}
 .copy>:nth-child(3){--out:.16s;--in:.72s}
