@@ -159,3 +159,9 @@ header nav{border-radius:0;box-shadow:none;border-bottom:1px solid #e2e2e2;paddi
 .copy>:nth-child(3){--out:.16s;--in:.72s}
 .art img:nth-child(1){--out:.24s;--in:.84s}
 .art img:nth-child(2){--out:.32s;--in:.98s}
+/* iPhone and iPad: WebKit can turn a filtered image into a white box, so hero images
+   only fade there. The image blur is kept for mouse devices. */
+@media not all and (hover:hover) and (pointer:fine){
+  .slide .art img,.slide.active .art img{filter:none;transition:opacity .5s ease var(--out,0s)}
+  .slide.active .art img{transition-delay:var(--in,0s)}
+}
