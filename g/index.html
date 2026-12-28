@@ -12,31 +12,19 @@
 
 <div id="galleryPage">
 
-  <!-- Outline filter for the loading logo (same effect as the kiosk's #stOutline, white outline on the dark page) -->
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
-    <filter id="galleryLogoOutline" x="-4%" y="-8%" width="108%" height="116%" color-interpolation-filters="sRGB">
-      <feMorphology in="SourceAlpha" operator="erode" radius="1.5" result="er"/>
-      <feComposite in="SourceAlpha" in2="er" operator="out" result="edge"/>
-      <feColorMatrix in="edge" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 1 0"/>
-    </filter>
-  </defs></svg>
-
   <!-- Top bar: title left, expiry pill centre, logo right -->
   <header class="gallery-topbar">
-    <h1 class="gallery-title">The Gallery</h1>
+    <h1 class="gallery-title"><a href="./">The Gallery</a></h1>
 
     <!-- Expiry pill — shows hours, then minutes, then seconds (gallery.js) -->
     <div class="gallery-expiry-badge" id="galleryExpiryBadge" hidden>
       <span id="galleryExpiryText"></span>
     </div>
 
-    <img
-      class="gallery-logo"
-      src="../assets/designs/Logo_White.png"
-      alt="Studrio Booth"
-      onerror="this.style.display='none'; this.nextElementSibling.style.display='block';"
-    >
-    <span class="gallery-logo-text" style="display:none;">Studrio</span>
+    <a class="gallery-home" href="https://studrio.cc/" aria-label="Studrio Booth home">
+      <img class="gallery-logo" src="../assets/designs/webpage/Logo.png" alt="Studrio Booth"
+        onerror="this.onerror=null; this.src='../assets/designs/Logo.png';">
+    </a>
   </header>
 
   <!-- Carousel wrapper — fills the viewport between topbar and filmstrip -->
@@ -46,35 +34,38 @@
          The single fixed download button is also injected by gallery.js, as a sibling of this track. -->
     <div class="gallery-carousel" id="galleryCarousel"></div>
 
-    <!-- Loading state -->
+    <!-- Loading state: a soft placeholder until the photo strip is ready -->
     <div id="galleryLoading" class="gallery-status">
-      <!-- Same loading reveal as the kiosk: outlined logo filling in left → right (gallery.js sets --gl-p) -->
-      <div class="gallery-logo-loader" id="galleryLogoLoader">
-        <img class="gl-base" src="../assets/designs/Logo_White.png" alt="" draggable="false"
-             onerror="this.parentNode.classList.add('gl-text')">
-        <img class="gl-fill" src="../assets/designs/Logo_White.png" alt="" draggable="false"
-             onerror="this.parentNode.classList.add('gl-text')">
-      </div>
+      <div class="gallery-placeholder"></div>
       <span class="gallery-sr-only">Loading your gallery…</span>
     </div>
 
-    <!-- Expired state — shown once 72 hours have passed since the session was taken -->
-    <div id="galleryExpired" class="gallery-not-found" hidden>
-      <span class="gallery-not-found-icon">⏳</span>
-      <p class="gallery-not-found-title">Gallery Expired</p>
-      <p class="gallery-not-found-body">
-        Photos and Video are only available for 72 hours after your session.
-      </p>
-    </div>
-
-    <!-- Not-found state -->
-    <div id="galleryNotFound" class="gallery-not-found" hidden>
-      <span class="gallery-not-found-icon">📷</span>
-      <p class="gallery-not-found-title">Gallery not found</p>
-      <p class="gallery-not-found-body">
-        We couldn't find this gallery. The link may have expired or the session
-        may not have finished uploading yet — try scanning the QR code again.
-      </p>
+    <!-- Welcome / scan page (no session, not found, or expired) -->
+    <div id="galleryNotFound" class="gallery-welcome" hidden>
+      <section id="welcomeMain">
+        <p class="gallery-note" id="galleryNote" hidden></p>
+        <h2>Welcome to<br>The Gallery</h2>
+        <p>The gallery lets you view and save your photos and videos taken from our photobooth. The gallery of your session will last only for 72 hours.</p>
+        <button type="button" class="scan-box" id="scanStart" aria-label="Open the camera to scan your QR code">
+          <video id="scanVideo" muted playsinline></video><i></i><i></i><i></i><i></i>
+        </button>
+        <p class="scan-hint" id="scanHint" aria-live="polite">Tap the frame to scan your QR Code</p>
+        <button type="button" class="pill" id="howOpen">How to scan?</button>
+        <label class="scan-upload">or upload a photo of your QR Code<input type="file" id="scanFile" accept="image/*" hidden></label>
+      </section>
+      <section id="welcomeHow" hidden>
+        <h2>How to use?</h2>
+        <p>Point the scanner into the QR Code of your photo strip. The gallery will automatically open the session to download your photos and videos.</p>
+        <div class="strip-demo">
+          <div class="strip-demo-window">
+            <img src="../assets/designs/thumbnail/2x6_Strip_Thumbnail.png" alt="Top of a photo strip, with its QR code at the top right">
+          </div>
+          <svg class="strip-demo-target" viewBox="0 0 229 229" aria-hidden="true">
+            <rect x="5" y="5" width="219" height="219" pathLength="800"/>
+          </svg>
+        </div>
+        <button type="button" class="pill" id="howClose">Back to scan</button>
+      </section>
     </div>
 
   </div><!-- /.gallery-carousel-wrap -->
@@ -94,6 +85,7 @@
 
 <!-- Supabase + gallery logic -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script src="../js/cloud-storage.js"></script>
 <script src="../js/gallery.js"></script>
 

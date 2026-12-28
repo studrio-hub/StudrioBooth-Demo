@@ -44,7 +44,7 @@
     page:        $("galleryPage"),
     loading:     $("galleryLoading"),
     notFound:    $("galleryNotFound"),
-    expired:     $("galleryExpired"),
+    note:        $("galleryNote"),
     expiryBadge: $("galleryExpiryBadge"),
     expiryText:  $("galleryExpiryText"),
     toast:       $("galleryToast"),
@@ -109,53 +109,6 @@
 
   function isExpired(createdMs) {
     return createdMs != null && Date.now() - createdMs >= EXPIRY_MS;
-  }
-
-  // ── Loading logo (the kiosk's loading reveal) ─────────────────────────────
-  // The outlined logo fills in left → right. The real load time is unknown, so the reveal eases up to ~92 %
-  // and waits there; when the gallery is ready _finishLoader() completes it to 100 % and then hides it.
-  const _reducedMotion = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
-  let _loaderRaf = 0;
-  let _loaderP = 0;
-  let _loaderStop = false;
-
-  function _setLoaderProgress(p) {
-    const fill = document.querySelector("#galleryLoading .gl-fill");
-    if (fill) fill.style.setProperty("--gl-p", (p * 112).toFixed(2));   // same 0..112 % mask edge as the kiosk
-  }
-
-  function _startLoader() {
-    if (!els.loading) return;
-    if (_reducedMotion) { _loaderP = 1; _setLoaderProgress(1); return; }
-    const t0 = performance.now();
-    const step = (now) => {
-      if (_loaderStop || !els.loading || els.loading.hidden) return;
-      _loaderP = 0.92 * (1 - Math.exp(-Math.max(0, now - t0) / 1100));
-      _setLoaderProgress(_loaderP);
-      _loaderRaf = requestAnimationFrame(step);
-    };
-    _loaderRaf = requestAnimationFrame(step);
-  }
-
-  function _stopLoader() {
-    _loaderStop = true;
-    cancelAnimationFrame(_loaderRaf);
-  }
-
-  // Complete the reveal, hold a beat, then run `then` (hides the loading overlay).
-  function _finishLoader(then) {
-    _stopLoader();
-    if (!els.loading || els.loading.hidden) { if (then) then(); return; }
-    const from = _loaderP;
-    const dur  = _reducedMotion ? 1 : 320;
-    const t0   = performance.now();
-    const step = (now) => {
-      const k = Math.min(1, Math.max(0, (now - t0) / dur));
-      _setLoaderProgress(from + (1 - from) * k);
-      if (k < 1) requestAnimationFrame(step);
-      else setTimeout(() => { if (then) then(); }, _reducedMotion ? 0 : 160);
-    };
-    requestAnimationFrame(step);
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────
@@ -488,6 +441,7 @@
 
   function _syncUI() {
     _scheduleLoad();
+    _syncNav();
 
     // Thumbnails active state
     document.querySelectorAll(".gallery-thumb").forEach((t) => {
@@ -554,11 +508,11 @@
   function _wireSwipe() {
     if (_swipeWired || !els.carousel) return;
     _swipeWired = true;
-    const el = els.carousel;
+    const el = els.wrap;          // never moves, so touches keep working on every slide
 
     el.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
-      if (!_items.length) return;
+      if (!_items.length || e.target.closest("button")) return;
       _drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY,
                 lastX: e.clientX, lastT: e.timeStamp, vx: 0, dx: 0, locked: false };
     });
@@ -635,8 +589,7 @@
 
   // ── Render from session data ──────────────────────────────────────────────
   function render(data) {
-    // The loading logo stays up until the media is built (see _finishLoader below), so a half-built
-    // carousel is never visible behind it.
+    // The placeholder stays up until the photo strip has loaded (see _revealInOrder).
 
     // Build items list: strip → individual photos → video
     _items = [];
@@ -687,7 +640,6 @@
 
     if (!_items.length) {
       // Session exists but no media URLs yet — show processing state, not "not found"
-      _stopLoader();
       if (els.loading) {
         els.loading.innerHTML = `
           <p class="gallery-not-found-title">Uploading Session</p>
@@ -705,12 +657,6 @@
       els.carousel.appendChild(slide);
     });
 
-    // Build filmstrip
-    _items.forEach((item, i) => {
-      const thumb = _buildThumb(item, i);
-      els.filmstrip.appendChild(thumb);
-    });
-
     // Single fixed download button — a sibling of the sliding track, so it never moves with a swipe
     if (!_dlBtn && els.wrap) {
       _dlBtn = _makeDownloadBtn();
@@ -720,14 +666,61 @@
 
     // Swipe + keyboard — wired once
     _wireSwipe();
+    _makeNav();
     _setTrack(0, false);
 
-    // Initial state: load the first slide right away (no debounce)
-    _loadNear();
-    _syncUI();
+    _revealInOrder();
+  }
 
-    // Complete the logo reveal, then drop the loading overlay (never leave it stacked over the media)
-    _finishLoader(() => { if (els.loading) els.loading.hidden = true; });
+  // 1) the photo strip, blurring in; 2) then all the thumbnails below, as one batch.
+  const _settled = (img) => new Promise((done) => {
+    if (!img || (img.complete && img.naturalWidth)) return done();
+    img.addEventListener("load", done, { once: true });
+    img.addEventListener("error", done, { once: true });
+    setTimeout(done, 8000);                       // never leave the page stuck
+  });
+
+  async function _revealInOrder() {
+    const items = _items;
+    _ensureLoaded(0, true);
+    _syncNav();
+    await _settled(els.carousel.querySelector('.gallery-slide[data-index="0"] img'));
+    if (_items !== items) return;                 // expired while loading
+    if (els.loading) els.loading.hidden = true;
+    els.carousel.classList.add("blur-in");
+
+    await Promise.all(items.map((it) => {
+      if (!it.thumbUrl) return null;
+      const probe = new Image();
+      probe.src = it.thumbUrl;
+      return _settled(probe);
+    }));
+    if (_items !== items) return;
+    items.forEach((item, i) => {
+      const thumb = _buildThumb(item, i);
+      thumb.querySelectorAll("img").forEach((img) => { img.loading = "eager"; });
+      thumb.style.animationDelay = `${i * 0.08}s`;
+      els.filmstrip.appendChild(thumb);
+    });
+    _loadedSlides.forEach(_fillThumbFromSlide);
+    _syncUI();
+  }
+
+  // Arrows exist only while there is somewhere to go.
+  function _syncNav() {
+    if ($("navPrev")) $("navPrev").hidden = !_items.length || _current === 0;
+    if ($("navNext")) $("navNext").hidden = !_items.length || _current >= _items.length - 1;
+  }
+
+  function _makeNav() {
+    [["navPrev", -1, "Previous", "‹"], ["navNext", 1, "Next", "›"]].forEach(([id, step, label, mark]) => {
+      if ($(id)) return;
+      const b = document.createElement("button");
+      b.type = "button"; b.id = id; b.className = "gallery-nav"; b.textContent = mark;
+      b.setAttribute("aria-label", label);
+      b.addEventListener("click", () => goTo(_current + step));
+      els.wrap.appendChild(b);
+    });
   }
 
   // ── Session ID from URL hash ──────────────────────────────────────────────
@@ -735,11 +728,18 @@
     return window.location.hash.replace(/^#/, "").trim() || null;
   }
 
-  // ── Show not-found state ──────────────────────────────────────────────────
-  function showNotFound() {
-    _stopLoader();
+  // ── Welcome / scan page ───────────────────────────────────────────────────
+  function showWelcome(note) {
     if (els.loading) els.loading.hidden = true;
+    if (els.note) { els.note.textContent = note || ""; els.note.hidden = !note; }
     if (els.notFound) els.notFound.hidden = false;
+    els.page.classList.add("is-welcome");
+    _syncNav();
+    if ($("welcomeHow").hidden) startScan();   // open the camera / ask permission right away
+  }
+
+  function showNotFound() {
+    showWelcome(getSessionIdFromHash() ? "We couldn’t find that gallery. It may still be uploading, so try scanning again." : "");
   }
 
   // ── Show expired state ────────────────────────────────────────────────────
@@ -754,10 +754,7 @@
     if (_dlBtn)         _dlBtn.hidden = true;
     _items = [];
     if (els.expiryBadge) els.expiryBadge.hidden = true;
-    _stopLoader();
-    if (els.loading)    els.loading.hidden = true;
-    if (els.notFound)   els.notFound.hidden = true;
-    if (els.expired)    els.expired.hidden = false;
+    showWelcome("That gallery has expired. Photos and video are kept for 72 hours.");
   }
 
   // Used on every "no session data" path: if the id says the session is older
@@ -820,6 +817,122 @@
     if (createdMs != null) startCountdown(createdMs);
   }
 
-  _startLoader();
+  // ── QR scanner ────────────────────────────────────────────────────────────
+  let _stream = null;
+  let _starting = false;    // waiting on the camera / permission prompt
+  let _scanRun = 0;         // bumped by stopScan(), so a late camera or old loop is dropped
+  let _leaving = false;     // a blur-out is playing
+  const LEAVE_MS = 320;     // matches .is-leaving in gallery.css
+
+  // Play the exit animation on the visible welcome section, then run `next`.
+  function leaveSection(next) {
+    const section = $("welcomeHow").hidden ? $("welcomeMain") : $("welcomeHow");
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    _leaving = true;
+    section.classList.add("is-leaving");
+    setTimeout(() => { _leaving = false; next(); section.classList.remove("is-leaving"); }, reduced ? 0 : LEAVE_MS);
+  }
+  const hint = (t) => { $("scanHint").textContent = t; };
+
+  function stopScan() {
+    _scanRun += 1;
+    _starting = false;
+    if (_stream) _stream.getTracks().forEach((t) => t.stop());
+    _stream = null;
+    $("scanVideo").srcObject = null;
+  }
+
+  // Only the session id is taken from the code, so a stranger's QR can't send the guest elsewhere.
+  function openFromCode(text) {
+    const m = /\/g\/?(?:index\.html)?#([0-9a-z]+)$/i.exec((text || "").trim());
+    if (!m) { hint("That isn’t a Studrio gallery code."); return false; }
+    _scanRun += 1;                       // stop scanning; the picture stays up while it blurs out
+    leaveSection(() => {
+      stopScan();
+      if (location.hash === "#" + m[1]) location.reload();
+      else location.hash = m[1];
+    });
+    return true;
+  }
+
+  function decode(source, w, h) {
+    const k = Math.min(1, 1600 / Math.max(w, h));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    const px = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const code = window.jsQR && window.jsQR(px.data, px.width, px.height);
+    return code ? code.data : null;
+  }
+
+  async function startScan() {
+    if (_stream || _starting) return;
+    const video = $("scanVideo");
+    const run = _scanRun;
+    _starting = true;
+    hint("Allow camera access to scan your QR Code");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      if (run !== _scanRun) { stream.getTracks().forEach((t) => t.stop()); return; }
+      _stream = stream;
+      video.srcObject = stream;
+      await video.play();
+    } catch (e) {
+      if (run !== _scanRun) return;
+      stopScan();
+      hint(e && e.name === "NotAllowedError"
+        ? "Camera access is off. Allow it in your browser settings, then tap the frame. You can also upload a photo of your QR Code."
+        : "Camera unavailable. Upload a photo of your QR Code, or open this page in Safari or Chrome.");
+      return;
+    }
+    if (run !== _scanRun) return;
+    _starting = false;
+    hint("Point the camera at your QR Code");
+    const tick = () => {
+      if (!_stream || run !== _scanRun) return;
+      const text = video.videoWidth ? decode(video, video.videoWidth, video.videoHeight) : null;
+      if (!text || !openFromCode(text)) setTimeout(tick, 200);
+    };
+    tick();
+  }
+
+  function toggleHow(open) {
+    if (_leaving) return;
+    _scanRun += 1;                       // ignore codes while the section is leaving
+    leaveSection(() => {
+      stopScan();
+      $("welcomeHow").hidden = !open;
+      $("welcomeMain").hidden = open;
+      if (!open) startScan();
+    });
+  }
+
+  $("scanStart").addEventListener("click", startScan);
+  $("howOpen").addEventListener("click", () => toggleHow(true));
+  $("howClose").addEventListener("click", () => toggleHow(false));
+  $("scanFile").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const img = new Image();
+    img.src = URL.createObjectURL(file);
+    try {
+      await img.decode();
+      const text = decode(img, img.naturalWidth, img.naturalHeight);
+      if (text) openFromCode(text);
+      else hint("No QR Code found. Try a closer, sharper photo.");
+    } catch (err) {
+      hint("That image couldn’t be opened.");
+    }
+    URL.revokeObjectURL(img.src);
+    e.target.value = "";
+  });
+  addEventListener("hashchange", () => location.reload());
+  addEventListener("pagehide", stopScan);
+  // Coming back with the Back button can restore the page without re-running it.
+  addEventListener("pageshow", (e) => {
+    if (e.persisted && !els.notFound.hidden && $("welcomeHow").hidden) startScan();
+  });
+
   init();
 })();
