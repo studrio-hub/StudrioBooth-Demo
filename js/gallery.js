@@ -595,7 +595,13 @@
     _items = [];
     _loadedSlides.clear();
 
-    if (data.finalStripUrl) {
+    // Vintage Cuts: the four cut sections take the place of the combined strip.
+    const sections = data.sectionsReady ? data.sectionUrls : [];
+    sections.forEach((url, i) => _items.push({
+      type: "image", url, thumbUrl: url, kind: "strip", label: `Section ${i + 1}`, mimeExt: "jpg"
+    }));
+
+    if (data.finalStripUrl && !sections.length) {
       _items.push({
         type:    "image",
         url:     data.finalStripUrl,
@@ -812,6 +818,16 @@
       showExpired();
       return;
     }
+
+    // Sections upload after the QR appears; use them only once every one of them loads.
+    const urls = data.sectionUrls || [];
+    data.sectionsReady = urls.length > 0 && (await Promise.all(urls.map((url) => new Promise((done) => {
+      if (!url) return done(false);
+      const probe = new Image();
+      probe.onload = () => done(true);
+      probe.onerror = () => done(false);
+      probe.src = url;
+    })))).every(Boolean);
 
     render(data);
     if (createdMs != null) startCountdown(createdMs);

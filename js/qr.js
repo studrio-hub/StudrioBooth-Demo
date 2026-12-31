@@ -72,7 +72,8 @@ const qrModule = (() => {
     // in this run must use the snapshot, never the live object, or the upload
     // lands under the wrong id/QR and exports fail with "Unknown frame type: null".
     const snap = Object.assign({}, sessionState, {
-      selectedShots: (sessionState.selectedShots || []).slice()
+      selectedShots: (sessionState.selectedShots || []).slice(),
+      shots: (sessionState.shots || []).slice()
     });
     const galleryUrl = `${CLOUD_CONFIG.galleryBaseUrl}${snap.id}`;
     _runGalleryUrl = galleryUrl;
@@ -80,6 +81,9 @@ const qrModule = (() => {
     if (_resolveGallery) { _resolveGallery(galleryUrl); _resolveGallery = null; }
     // Only write results back to the live session if it is still this session.
     const live = () => sessionState.id === snap.id;
+    // Vintage Frames / Frameless Strip: the guest's chosen photo filter ("none" for every other frame).
+    // Read now, before the kiosk can reset it, and used for the individual photos below.
+    const vfId = (typeof stripModule._vintageFilterIdFor === "function") ? stripModule._vintageFilterIdFor(snap.frameType) : "none";
 
     // Show uploading spinner
     if (qrUploading) qrUploading.style.display = "";
@@ -150,7 +154,10 @@ const qrModule = (() => {
           singleStrip: true
         }),
         printPngPromise,
-        _compressIndividualPhotos(snap.selectedShots, 1.5 * 1024 * 1024).catch((e) => {
+        _compressIndividualPhotos(
+          snap.getAllPhotos ? snap.shots : snap.selectedShots,        // Get All Photos: the whole session
+          1.5 * 1024 * 1024 * (snap.getAllPhotos ? Math.max(1, snap.shots.length / 4) : 1),
+          vfId).catch((e) => {
           console.warn("[qr] Individual photo compression failed:", e);
           return [];
         })
@@ -170,7 +177,23 @@ const qrModule = (() => {
       // upload below does need the finished blob rather than the pending
       // promise, so wait for it here (it's likely already done or close to
       // it, since it started at the very top of this function).
+      //
+      // Speed: while the video is still rendering, re-encode the two big PNG exports as JPEG for the
+      // upload right now, so that work overlaps the video render instead of running after it
+      // (cloudStorage skips blobs that are already JPEG). Only the upload snapshot (snap) is changed:
+      // sessionState keeps the original PNGs, so the printer is unaffected.
+      const earlyCompress = (typeof compressPhotoForUpload === "function")
+        ? Promise.all([
+            finalStripPng ? compressPhotoForUpload(finalStripPng) : null,
+            printReadyPng ? compressPhotoForUpload(printReadyPng) : null
+          ]).then(([strip, print]) => {
+            if (strip) snap.finalStripPng = strip;
+            if (print) snap.printReadyPng = print;
+          }).catch((e) => console.warn("[qr] Early photo compression skipped:", e))
+        : Promise.resolve();
+
       const finalStripVideo = await videoPromise;
+      await earlyCompress;
       if (finalStripVideo) { snap.finalStripVideo = finalStripVideo; if (live()) sessionState.finalStripVideo = finalStripVideo; }
       if (typeof uploadProgress !== "undefined") uploadProgress.set(0.70);
 
@@ -202,17 +225,40 @@ const qrModule = (() => {
    * smallest attempt if the target still isn't met, rather than uploading
    * nothing.
    */
-  async function _compressIndividualPhotos(selectedShots, maxTotalBytes) {
+  async function _compressIndividualPhotos(selectedShots, maxTotalBytes, vfId = "none") {
     const shots = (selectedShots || []).filter((s) => s && s.imageUrl);
     if (!shots.length) return [];
 
-    const images = await Promise.all(shots.map((s) => stripModule.loadImage(s.imageUrl)));
+    let images = await Promise.all(shots.map((s) => stripModule.loadImage(s.imageUrl)));
+
+    // Vintage Frames / Frameless Strip: each individual photo carries the guest's chosen filter, like the
+    // strip. Filtered ONCE here at <= 1600 px on the long side (the per-pixel filter is too slow at full
+    // DSLR size, and 1600 px is already the largest size this upload uses in practice); the size/quality
+    // steps below then shrink these filtered canvases instead of the originals. If the filter fails for
+    // a photo, that photo is uploaded unfiltered rather than not at all.
+    if (vfId && vfId !== "none" && typeof vintageFilter !== "undefined") {
+      images = images.map((img, i) => {
+        if (!img) return img;
+        try {
+          const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+          const cv = document.createElement("canvas");
+          cv.width  = Math.max(2, Math.round(img.naturalWidth * k));
+          cv.height = Math.max(2, Math.round(img.naturalHeight * k));
+          cv.getContext("2d", { willReadFrequently: true }).drawImage(img, 0, 0, cv.width, cv.height);
+          vintageFilter.applyToCanvas(cv, vfId, vintageFilter.hashSeed(`${shots[i].imageUrl}|${vfId}|individual`));
+          return cv;
+        } catch (e) {
+          console.warn("[qr] Individual photo filter failed, using the original:", e);
+          return img;
+        }
+      });
+    }
 
     // Scale each photo ONCE per size step and re-encode that canvas at each quality, instead of
     // re-drawing the full-resolution DSLR image for every quality attempt.
     const scaledCanvas = (img, maxDim) => {
       if (!img) return null;
-      let w = img.naturalWidth, h = img.naturalHeight;
+      let w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
       if (maxDim && Math.max(w, h) > maxDim) {
         const ratio = maxDim / Math.max(w, h);
         w = Math.round(w * ratio);
@@ -230,7 +276,7 @@ const qrModule = (() => {
     });
     const pixelsAt = (maxDim) => images.reduce((sum, img) => {
       if (!img) return sum;
-      let w = img.naturalWidth, h = img.naturalHeight;
+      let w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
       if (maxDim && Math.max(w, h) > maxDim) { const r = maxDim / Math.max(w, h); w *= r; h *= r; }
       return sum + w * h;
     }, 0);
@@ -275,7 +321,7 @@ const qrModule = (() => {
         width:  160,
         height: 160,
         colorDark:  "#111111",
-        colorLight: "#ffffff",
+        colorLight: sessionState.getAllPhotos ? "#ffe27e" : "#ffffff",
         correctLevel: QRCode.CorrectLevel.M
       });
     } catch (e) {

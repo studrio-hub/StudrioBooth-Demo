@@ -101,6 +101,7 @@ const offlineQueue = (() => {
       id:         sessionData.id,
       frameType:  sessionData.frameType,
       design:     sessionData.design,
+      getAllPhotos: !!sessionData.getAllPhotos,
       enqueuedAt: Date.now(),
       finalStripPng:   await blobToBase64(sessionData.finalStripPng),
       finalStripVideo: await blobToBase64(sessionData.finalStripVideo),
@@ -121,6 +122,7 @@ const offlineQueue = (() => {
       id:              record.id,
       frameType:       record.frameType,
       design:          record.design,
+      getAllPhotos:    !!record.getAllPhotos,
       finalStripPng:   b64ToBlob(record.finalStripPng),
       finalStripVideo: b64ToBlob(record.finalStripVideo),
       printReadyPng:   b64ToBlob(record.printReadyPng),
@@ -445,6 +447,41 @@ const cloudStorage = {
     });
   },
 
+  // Never rejects: a failed section leaves null in its place and the session still saves.
+  async _uploadCutSections(sessionData) {
+    const cuts = (typeof LAYOUT_CONFIGS !== "undefined") && LAYOUT_CONFIGS[sessionData.frameType]?.cutPieces;
+    if (!cuts || !sessionData.finalStripPng) return null;
+    try {
+      const sheet = await createImageBitmap(sessionData.finalStripPng);
+      // Cut coordinates are in print-canvas pixels; scale them to the image actually being uploaded.
+      const k = sheet.width / LAYOUT_CONFIGS[sessionData.frameType].canvasWidth;
+      const paths = await Promise.all(cuts.map(async (cut, i) => {
+        try {
+          const w = Math.round(cut.w * k), h = Math.round(cut.h * k);
+          const canvas = document.createElement("canvas");
+          canvas.width  = cut.turn ? h : w;
+          canvas.height = cut.turn ? w : h;
+          const ctx = canvas.getContext("2d");
+          if (cut.turn) { ctx.translate(h, 0); ctx.rotate(Math.PI / 2); }
+          ctx.drawImage(sheet, cut.x * k, cut.y * k, cut.w * k, cut.h * k, 0, 0, w, h);
+          const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.92));
+          if (!blob) return null;
+          const path = `sessions/${sessionData.id}/section-${i + 1}.jpg`;
+          await this.uploadBlob(blob, path);
+          return path;
+        } catch (e) {
+          console.warn(`[cloudStorage] Section ${i + 1} upload failed:`, e.message || e);
+          return null;
+        }
+      }));
+      if (sheet.close) sheet.close();
+      return paths;
+    } catch (e) {
+      console.warn("[cloudStorage] Cut sections skipped:", e.message || e);
+      return null;
+    }
+  },
+
   async _saveSessionOnce(sessionData) {
     // Compress the two full-resolution PNG exports to 24-bit JPEG right
     // before they go over the network (see compressPhotoForUpload above).
@@ -466,10 +503,21 @@ const cloudStorage = {
       })()
     ]);
 
+    // Vintage Cuts: also upload each of the four cut sections as its own image (upright, the same
+    // turn as Print & QR). Built here from the strip, so offline retries get them too. strip.jpg is
+    // still uploaded because the current gallery reads it.
+    // Not awaited: the QR must not wait for these. The paths are fixed, so session.json can list
+    // them now, and the gallery shows the whole strip until all four have arrived.
+    this._uploadCutSections(sessionData);
+    const cutList = (typeof LAYOUT_CONFIGS !== "undefined") && LAYOUT_CONFIGS[sessionData.frameType]?.cutPieces;
+    const sectionPaths = cutList ? cutList.map((_, i) => `sessions/${sessionData.id}/section-${i + 1}.jpg`) : null;
+
     // Speed: strip, video and print-ready uploads used to go one after another; they are
     // independent, so they now upload in parallel (same paths, same URLs, same failure rule:
     // any failure rejects and the session goes to the offline queue).
-    const [finalStripUrl, finalStripVideoUrl, printReadyUrl] = await Promise.all([
+    // Speed: it is only STARTED here — the thumbnails and individual photos below now start right
+    // away too (they used to wait for these three to finish), and everything is awaited together.
+    const bigUploadsPromise = Promise.all([
       sessionData.finalStripPng
         ? this.uploadBlob(sessionData.finalStripPng, `sessions/${sessionData.id}/strip.jpg`)
         : null,
@@ -518,6 +566,7 @@ const cloudStorage = {
     // Promise.all below, which would otherwise take the strip/video/QR
     // upload down with it even though those succeeded independently.
     const individualPhotoPaths = [];
+    const photosPromise = (async () => {
     if (Array.isArray(sessionData.individualPhotos) && sessionData.individualPhotos.length) {
       await Promise.all(
         sessionData.individualPhotos.map(async (photoBlob, i) => {
@@ -536,6 +585,13 @@ const cloudStorage = {
         `[cloudStorage] Individual photos: ${individualPhotoPaths.filter(Boolean).length}/${sessionData.individualPhotos.length} uploaded for session ${sessionData.id}.`
       );
     }
+    })();
+
+    // Now wait for everything that was started above. The three big uploads are checked first: if
+    // one fails the whole save fails (and goes to the offline queue) exactly as before. The photos and
+    // thumbnails never reject (each catches its own errors).
+    const [finalStripUrl, finalStripVideoUrl, printReadyUrl] = await bigUploadsPromise;
+    await photosPromise;
 
     // Small preview thumbnails — already uploading in parallel (started above).
     //   thumb-strip.jpg  gallery strip tile + admin card (flipbook)
@@ -555,6 +611,7 @@ const cloudStorage = {
       individualPhotoPaths: individualPhotoPaths.length ? individualPhotoPaths : null,
       stripThumbPath:       stripThumbPath || null,
       individualThumbPaths: photoThumbPaths.some(Boolean) ? photoThumbPaths : null,
+      sectionPaths,                       // Vintage Cuts: [section-1 … section-4], else null
       createdAt: new Date().toISOString()
     };
 
@@ -638,6 +695,7 @@ const cloudStorage = {
       finalStripUrl,
       finalStripVideoUrl,
       printReadyUrl,
+      sectionUrls: Array.isArray(session.sectionPaths) ? session.sectionPaths.map((p) => (isPath(p) ? sign(p) : null)) : [],
       individualPhotoUrls,
       stripThumbUrl,
       individualThumbUrls,
@@ -709,6 +767,40 @@ const cloudStorage = {
    * try/catch and never thrown to the caller — this is best-effort
    * bookkeeping and must never block or fail the guest's actual print job.
    */
+  /*
+   * saveFlipbookPrintSheetsLocally — writes the three generated A4 flipbook sheets to this
+   * machine's disk (same electronAPI.sessions.saveMedia channel the session backup above uses,
+   * so they land in the session's local folder) so staff can print them by hand even when the
+   * upload is slow or fails. Independent of the Supabase upload: never throws, never blocks it.
+   * Returns true only if all three sheets were written.
+   */
+  async saveFlipbookPrintSheetsLocally(sessionId, page1Blob, page2Blob, page3Blob) {
+    if (typeof electronAPI === "undefined" || !electronAPI.sessions || !electronAPI.sessions.saveMedia) {
+      console.warn("[cloudStorage] Flipbook sheets not saved locally — not running inside Electron.");
+      return false;
+    }
+    const sheets = [
+      [page1Blob, "flipbook-a4-page-1.png"],
+      [page2Blob, "flipbook-a4-page-2.png"],
+      [page3Blob, "flipbook-a4-page-3.png"]
+    ];
+    const results = await Promise.all(sheets.map(async ([blob, filename]) => {
+      if (!blob) return false;
+      try {
+        const res = await electronAPI.sessions.saveMedia(sessionId, filename, await blob.arrayBuffer());
+        if (res && res.success) {
+          console.info(`[cloudStorage] Saved ${filename} locally${res.path ? ": " + res.path : ""}`);
+          return true;
+        }
+        console.warn(`[cloudStorage] Local save of ${filename} failed:`, res && res.error);
+      } catch (e) {
+        console.warn(`[cloudStorage] Local save of ${filename} threw:`, e.message || e);
+      }
+      return false;
+    }));
+    return results.every(Boolean);
+  },
+
   async saveFlipbookPrintSheets(sessionId, page1Blob, page2Blob, page3Blob) {
     try {
       const [printReadyUrl, printReadyUrl2, printReadyUrl3] = await Promise.all([
@@ -862,6 +954,7 @@ const adminStorage = {
  * =========================================================== */
 const salesRecorder = {
   PRICE_KEY: "studrio_sales_default_price",
+  ALL_PHOTOS_FEE: 25,
 
   // "standard" | "drop" | null (unknown). Same source Admin > Hardware uses.
   async _boothMode() {
@@ -890,15 +983,23 @@ const salesRecorder = {
       const client = getSupabaseClient();
       if (!client || !sessionData || !sessionData.id) return;
       const price = parseFloat(localStorage.getItem(this.PRICE_KEY));
-      const { error } = await client.from("sales").insert({
+      const fee = sessionData.getAllPhotos ? this.ALL_PHOTOS_FEE : 0;
+      const row = {
         session_id: String(sessionData.id),
-        total_price: isFinite(price) && price >= 0 ? price : 0,
+        total_price: (isFinite(price) && price >= 0 ? price : 0) + fee,   // includes the add-on
         booth_mode: await this._boothMode(),
         template_name: this._templateName(sessionData.design),
         frame_type: sessionData.frameType || null,
         print_count: 0,
         source: "kiosk"
-      });
+      };
+      if (fee) row.all_photos_fee = fee;                 // the add-on on its own (sales.all_photos_fee)
+      let { error } = await client.from("sales").insert(row);
+      if (error && fee && /all_photos_fee/.test(error.message || "")) {
+        console.warn("[salesRecorder] sales.all_photos_fee column is missing — add-on saved in total_price only.");
+        delete row.all_photos_fee;
+        ({ error } = await client.from("sales").insert(row));
+      }
       // 23505 = this session already has a sales row (idempotent retry) — fine.
       if (error && !_isAlreadyExistsError(error)) throw error;
     } catch (e) {
@@ -923,6 +1024,65 @@ const salesRecorder = {
         return;
       }
     }
+  }
+};
+
+/* ===========================================================
+ * FLIPBOOK PAGES — a Flipbook template is 30 individual page images.
+ *
+ * Stored in the `templates.flipbook_pages` column (jsonb): an array of exactly 30
+ * Supabase Storage paths where ARRAY POSITION = PAGE ORDER (index 0 = page 1, index 29 = page 30).
+ * Run this once in the Supabase SQL editor before uploading the first 30-page flipbook:
+ *
+ *     sql/2026-12-add-templates-flipbook-pages.sql
+ *   (adds templates.flipbook_pages jsonb, the other flipbook columns the upload sends, sessions.print_ready_url_2/3,
+ *    and reloads the API schema cache)
+ *
+ * Page files live in a dedicated Flipbook folder, separate from every other template:
+ *     templates/flipbook/<slug>-<timestamp>/pages/page_01.png … page_30.png
+ * A page that is replaced later is uploaded under a NEW name (page_05-<stamp>.png), so a page's
+ * path always means the same file and the kiosk never re-downloads pages that did not change.
+ * The kiosk mirrors the same path on disk, so the pages end up in a local Flipbook folder too.
+ *
+ * Shared by admin-template-manager.js (upload / edit) and asset-sync.js (kiosk validation).
+ * =========================================================== */
+const flipbookPages = {
+  COUNT: 30,
+
+  // templates/<slug>-<ts>  |  templates/flipbook/<slug>-<ts>  ->  templates/flipbook/<slug>-<ts>/pages
+  folderFor(prefix) {
+    const name = String(prefix || "")
+      .replace(/\/pages$/, "")
+      .replace(/^templates\//, "")
+      .replace(/^flipbook\//, "");
+    return `templates/flipbook/${name}/pages`;
+  },
+
+  pathFor(folder, order, stamp) {
+    return `${folder}/page_${String(order).padStart(2, "0")}${stamp ? `-${stamp}` : ""}.png`;
+  },
+
+  // 1–30 from a stored path (page_07.png / page_07-k3x9.png), or null if it is not a page path
+  orderOf(path) {
+    const m = /\/page_(\d{2})(?:-[a-z0-9]+)?\.png$/i.exec(String(path || ""));
+    return m ? parseInt(m[1], 10) : null;
+  },
+
+  // Is this saved list a complete, correctly ordered set? -> { ok, issues[] }
+  check(paths) {
+    const N = flipbookPages.COUNT, issues = [];
+    if (!Array.isArray(paths) || !paths.length) return { ok: false, issues: ["No flipbook pages uploaded."] };
+    const filled = paths.filter(Boolean).length;
+    if (paths.length !== N || filled !== N) issues.push(`${filled} of ${N} pages uploaded.`);
+    const seen = new Set();
+    paths.forEach((p, i) => {
+      if (!p) return;
+      const o = flipbookPages.orderOf(p);
+      if (o !== i + 1) issues.push(`Position ${i + 1} holds ${o === null ? "an unnumbered file" : `page ${o}`}.`);
+      if (seen.has(p)) issues.push(`Position ${i + 1} repeats an earlier file.`);
+      seen.add(p);
+    });
+    return { ok: !issues.length, issues };
   }
 };
 
@@ -971,7 +1131,14 @@ const adminTemplates = {
       overlay_url_flipbook_a4_3:          t.overlay_path_flipbook_a4_3         ? this._publicUrl(t.overlay_path_flipbook_a4_3)         : null,
       // Flipbook Overlay — screen-only decorative frame graphic for the
       // Video Selection preview and Print & QR video loop (never printed).
-      overlay_url_flipbook_preview:       t.overlay_path_flipbook_preview      ? this._publicUrl(t.overlay_path_flipbook_preview)      : null
+      overlay_url_flipbook_preview:       t.overlay_path_flipbook_preview      ? this._publicUrl(t.overlay_path_flipbook_preview)      : null,
+      // Flipbook — the 30 individual page files, in page order (null entries = missing page)
+      flipbook_page_urls:                 Array.isArray(t.flipbook_pages)
+                                            ? t.flipbook_pages.map((p) => p ? this._publicUrl(p) : null)
+                                            : null,
+      // Print & QR "Custom Music & Background" — per-template music track (admin preview only;
+      // the kiosk downloads it through asset-sync.js).
+      print_music_url:                    t.print_music_path                   ? this._publicUrl(t.print_music_path)                   : null
     }));
   },
 
@@ -1002,6 +1169,12 @@ const adminTemplates = {
    *   fileFlipbookA4Page2    — File object for the Flipbook A4 Page 2 slot (or null)
    *   fileFlipbookA4Page3    — File object for the Flipbook A4 Page 3 slot (or null)
    *   fileFlipbookPreview    — File object for the Flipbook Overlay (screen preview only, or null)
+   *   flipbookPageFiles      — array of EXACTLY 30 File objects in page order (index 0 = page 1), or null.
+   *                            Replaces the old 3 A4 sheets; saved to templates.flipbook_pages (see flipbookPages above)
+   *   onFlipbookProgress     — optional (done, total) callback while the 30 pages upload
+   *   filePrintMusic         — File object for the Print & QR background music (or null)
+   *   customPrintEnabled     — true to switch on "Custom Music & Background" for this template
+   *   printBgColors          — array of 2-3 "#rrggbb" colours for the animated Print & QR background
    *
    * Strip preview overlays are used ONLY on the selection/printing preview canvas
    * (not for final print). They are sized to the preview region:
@@ -1032,12 +1205,21 @@ const adminTemplates = {
    *   templates/<slug>/overlay_flipbook_a4_2.png
    *   templates/<slug>/overlay_flipbook_a4_3.png
    *   templates/<slug>/overlay_flipbook_preview.png
+   *   templates/<slug>/print_music.<mp3|wav|ogg|m4a|aac>
    *   templates/<slug>/thumbnail.png
    */
   async uploadTemplate({ name, assetType, boothMode, file2x6, file4x6, fileLongDuo, fileLongMini, fileFilmDuo, fileWideMini, thumbFile,
                          previewFileLongDuo, previewFileLongMini, previewFileFilmDuo, previewFileWideMini,
-                         fileFlipbookCover, fileFlipbookA4Page1, fileFlipbookA4Page2, fileFlipbookA4Page3, fileFlipbookPreview }) {
+                         fileFlipbookCover, fileFlipbookA4Page1, fileFlipbookA4Page2, fileFlipbookA4Page3, fileFlipbookPreview,
+                         flipbookPageFiles, onFlipbookProgress,
+                         filePrintMusic, customPrintEnabled, printBgColors }) {
     const client = getSupabaseClient();
+
+    // 30-page flipbook: refuse anything but a full set before a single byte is uploaded
+    const hasFlipbookPages = Array.isArray(flipbookPageFiles) && flipbookPageFiles.length > 0;
+    if (hasFlipbookPages && (flipbookPageFiles.length !== flipbookPages.COUNT || flipbookPageFiles.some((f) => !f))) {
+      throw new Error(`A flipbook needs exactly ${flipbookPages.COUNT} page files (got ${flipbookPageFiles.filter(Boolean).length}).`);
+    }
 
     // Derive a URL-safe slug from the name for the storage prefix
     const slug = name
@@ -1045,8 +1227,11 @@ const adminTemplates = {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .substring(0, 48);
-    // Append a short timestamp to avoid collisions on same-name uploads
-    const prefix = `templates/${slug}-${Date.now()}`;
+    // Append a short timestamp to avoid collisions on same-name uploads.
+    // Flipbook templates live in their own folder: templates/flipbook/<slug>-<ts>/
+    const prefix = hasFlipbookPages
+      ? `templates/flipbook/${slug}-${Date.now()}`
+      : `templates/${slug}-${Date.now()}`;
 
     const [
       overlayPath2x6,
@@ -1084,6 +1269,31 @@ const adminTemplates = {
       fileFlipbookPreview ? this._uploadFile(fileFlipbookPreview, `${prefix}/overlay_flipbook_preview.png`, "image/png") : Promise.resolve(null)
     ]);
 
+    // Flipbook pages — 30 individual files, uploaded in page order into templates/flipbook/<slug>-<ts>/pages/.
+    // The column is only sent for a flipbook, so every other upload keeps working on a database where
+    // the flipbook_pages column has not been added yet (see the SQL above, at flipbookPages).
+    const flipbookCols = {};
+    if (hasFlipbookPages) {
+      const entries = flipbookPageFiles.map((file, i) => ({ order: i + 1, file }));
+      const byOrder = await this.uploadFlipbookPages(prefix, entries, onFlipbookProgress);
+      flipbookCols.flipbook_pages = entries.map((e) => byOrder[e.order]);
+    }
+
+    // Print & QR "Custom Music & Background" (per template). These columns are only sent when the
+    // admin actually used the feature, so uploads keep working on a database where
+    // supabase-add-template-print-music.sql has not been run yet.
+    const printCols = {};
+    if (filePrintMusic) {
+      const musicExt  = (String(filePrintMusic.name || "").split(".").pop() || "mp3").toLowerCase();
+      const musicMime = { mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", m4a: "audio/mp4", aac: "audio/aac" }[musicExt] || "audio/mpeg";
+      printCols.print_music_path = await this._uploadFile(filePrintMusic, `${prefix}/print_music.${musicExt}`, musicMime);
+      printCols.print_music_name = filePrintMusic.name || null;
+    }
+    if (customPrintEnabled) {
+      printCols.custom_print_enabled = true;
+      printCols.print_bg_colors      = Array.isArray(printBgColors) ? printBgColors : null;
+    }
+
     // Get the current max sort_order and place the new template at the end
     const { data: maxRow } = await client
       .from("templates")
@@ -1113,13 +1323,69 @@ const adminTemplates = {
       overlay_path_flipbook_a4_3:        overlayPathFlipbookA4Page3,
       overlay_path_flipbook_preview:     overlayPathFlipbookPreview,
       thumbnail_path:                    thumbnailPath,
+      ...flipbookCols,
+      ...printCols,
       enabled:                           true,
       sort_order:                        nextOrder,
       version:                           1
     }).select().single();
 
-    if (error) throw this._boothModeError(error);
+    if (error) {
+      // The row was not created, so do not leave its 30 page files behind in Storage.
+      if (flipbookCols.flipbook_pages) await this._removeQuietly(flipbookCols.flipbook_pages);
+      throw this._boothModeError(error);
+    }
     return data;
+  },
+
+  /*
+   * Uploads flipbook page files into the template's Flipbook folder (4 at a time).
+   *   prefix      — the template's storage prefix (templates/<slug>-<ts> or templates/flipbook/<slug>-<ts>)
+   *   entries     — [{ order: 1–30, file }]
+   *   onProgress  — optional (done, total)
+   *   stamp       — optional short string; adds "-<stamp>" to every file name. Used when REPLACING pages so
+   *                 the new file gets a new path (the kiosk only downloads paths it has not stored yet).
+   * Returns { [order]: storagePath }. If any file fails, the ones already uploaded are removed and the error is thrown.
+   */
+  async uploadFlipbookPages(prefix, entries, onProgress, stamp) {
+    const folder = flipbookPages.folderFor(prefix);
+    const out = {}, uploaded = [];
+    let next = 0, finished = 0, failure = null;
+
+    const worker = async () => {
+      while (!failure && next < entries.length) {
+        const e = entries[next++];
+        const path = flipbookPages.pathFor(folder, e.order, stamp);
+        try {
+          await this._uploadFile(e.file, path, "image/png");
+          uploaded.push(path);
+          out[e.order] = path;
+          finished++;
+          if (typeof onProgress === "function") onProgress(finished, entries.length);
+        } catch (err) {
+          failure = failure || err;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, entries.length) }, worker));
+
+    if (failure) {
+      await this._removeQuietly(uploaded);
+      throw failure;
+    }
+    return out;
+  },
+
+  // Best-effort removal of storage files (clean-up paths). Never throws.
+  async _removeQuietly(paths) {
+    const list = (paths || []).filter(Boolean);
+    if (!list.length) return;
+    try {
+      const { error } = await getSupabaseClient().storage.from(CLOUD_CONFIG.bucketName).remove(list);
+      if (error) console.warn("[adminTemplates] Could not remove storage file(s):", error.message || error);
+    } catch (e) {
+      console.warn("[adminTemplates] Could not remove storage file(s):", (e && e.message) || e);
+    }
   },
 
   /*
@@ -1137,6 +1403,12 @@ const adminTemplates = {
     const msg = String((error && (error.message || error.details)) || "");
     if (/booth_mode/i.test(msg)) {
       return new Error("Supabase is missing the templates.booth_mode column - run sql/2026-11-add-templates-booth-mode.sql in the Supabase SQL editor first.");
+    }
+    if (/flipbook_pages|overlay_path_flipbook|print_ready_url/i.test(msg)) {
+      return new Error("Supabase is missing a flipbook column (templates.flipbook_pages) - run sql/2026-12-add-templates-flipbook-pages.sql in the Supabase SQL editor first (it ends with a schema-cache reload).");
+    }
+    if (/custom_print_enabled|print_music_path|print_music_name|print_bg_colors/i.test(msg)) {
+      return new Error("Supabase is missing the Print & QR music/background columns - run supabase-add-template-print-music.sql in the Supabase SQL editor first.");
     }
     return error;
   },
@@ -1171,6 +1443,8 @@ const adminTemplates = {
                         updates.overlay_path_flipbook_cover   || updates.overlay_path_flipbook_a4_1      ||
                         updates.overlay_path_flipbook_a4_2    || updates.overlay_path_flipbook_a4_3      ||
                         updates.overlay_path_flipbook_preview ||
+                        updates.flipbook_pages                ||
+                        updates.print_music_path              ||
                         updates.thumbnail_path;
     if (bumpVersion) {
       // Fetch current version first
@@ -1304,6 +1578,8 @@ const adminTemplates = {
       template.overlay_path_flipbook_a4_2,
       template.overlay_path_flipbook_a4_3,
       template.overlay_path_flipbook_preview,
+      ...(Array.isArray(template.flipbook_pages) ? template.flipbook_pages : []),
+      template.print_music_path,
       template.thumbnail_path
     ].filter(Boolean);
 
